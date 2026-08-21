@@ -1,6 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Risk Assessment",
+  "version": "0.0.1",
   "description": "AI Risk Assessment Chrome Extension.",
   "icons": {
     "48": "icons/icon-48.png",

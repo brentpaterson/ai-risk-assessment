@@ -35,3 +35,6 @@ scratch/
 *.tmp
 *.log
 
+# Project documents
+Capstone_Proposal.pdf
+
