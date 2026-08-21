@@ -1,0 +1,32 @@
+/* Content script injected styles (namespaced with __ext_ to avoid collisions) */
+
+.__ext_starter_highlight {
+  outline: 2px dashed #2563eb !important;
+  background-color: rgba(37, 99, 235, 0.15) !important;
+  transition: all 0.2s ease !important;
+}
+
+#__ext_starter_toast {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  background-color: #0f172a;
+  color: #ffffff;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.2), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+  z-index: 2147483647;
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+#__ext_starter_toast.__ext_visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+

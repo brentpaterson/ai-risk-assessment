@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Risk Assessment</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <img src="../icons/icon-48.png" alt="Extension Logo" class="logo">
+        <div>
+          <h1 class="title">AI Risk Assessment</h1>
+          <span class="badge" id="versionBadge">Manifest V3</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- Section 1: Storage Demo -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Persistent Storage</h2>
+          <span class="card-icon">💾</span>
+        </div>
+        <p class="description">Test saving and loading data with <code>chrome.storage.local</code>.</p>
+        <div class="counter-display">
+          <span>Click Count:</span>
+          <strong id="counterValue">0</strong>
+        </div>
+        <div class="btn-group">
+          <button id="incrementBtn" class="btn btn-primary">Increment (+1)</button>
+          <button id="resetCounterBtn" class="btn btn-outline">Reset</button>
+        </div>
+      </section>
+
+      <!-- Section 2: Content Script / Active Tab Demo -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Page Interaction</h2>
+          <span class="card-icon">🌐</span>
+        </div>
+        <p class="description">Communicate with the active webpage via <code>content.js</code>.</p>
+        <div class="btn-group">
+          <button id="getStatsBtn" class="btn btn-secondary">Get Page Stats</button>
+          <button id="highlightBtn" class="btn btn-secondary">Toggle Headings</button>
+        </div>
+        <div id="statsResults" class="stats-box hidden">
+          <div>Words: <strong id="wordCount">0</strong></div>
+          <div>Headings: <strong id="headingCount">0</strong></div>
+          <div>Links: <strong id="linkCount">0</strong></div>
+        </div>
+      </section>
+
+      <!-- Section 3: Background Service Worker Demo -->
+      <section class="card">
+        <div class="card-header">
+          <h2>Background Worker</h2>
+          <span class="card-icon">⚡</span>
+        </div>
+        <p class="description">Send a message to <code>service-worker.js</code> in the background.</p>
+        <button id="pingWorkerBtn" class="btn btn-outline full-width">Ping Service Worker</button>
+      </section>
+    </main>
+
+    <!-- Feedback Message Box -->
+    <footer class="footer">
+      <div id="statusMessage" class="status-msg">Ready</div>
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
+
