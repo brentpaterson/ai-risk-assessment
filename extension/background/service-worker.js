@@ -1,3 +1,115 @@
-// No background service worker is required for this minimal extension.
-// This file is intentionally left empty to keep the extension installable without extra behavior.
+importScripts("/shared/allowed-domains.js");
+
+const BLUE_ICONS = {
+  16: "/icons/icon-16.png",
+  48: "/icons/icon-48.png",
+  128: "/icons/icon-128.png"
+};
+
+const RED_ICONS = {
+  16: "/icons/icon-16-red.png",
+  48: "/icons/icon-48-red.png",
+  128: "/icons/icon-128-red.png"
+};
+
+
+// Set icon state for a specific tab and sync the global action icon
+async function setIconState(tabId, enabled) {
+  const iconPaths = enabled ? BLUE_ICONS : RED_ICONS;
+
+  if (tabId) {
+    try {
+      await chrome.action.setIcon({ tabId: Number(tabId), path: iconPaths });
+    } catch {
+      // Tab may have closed
+    }
+  }
+
+  try {
+    await chrome.action.setIcon({ path: iconPaths });
+  } catch (error) {
+    console.warn("Could not set global action icon:", error);
+  }
+}
+
+// Update the icon based on a tab's URL
+async function updateIconForTab(tabId) {
+  if (!tabId) return;
+
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    const rawUrl = tab?.url || tab?.pendingUrl || "";
+    const hostname = rawUrl ? normalizeDomain(rawUrl) : "";
+    const allowedDomains = await getAllowedDomains();
+    const enabled = Boolean(hostname) && matchesAllowedDomain(hostname, allowedDomains);
+
+    await setIconState(tabId, enabled);
+  } catch (error) {
+    console.debug("Could not get tab for icon update:", tabId, error);
+  }
+}
+
+// Query the active tab and update its icon immediately
+async function updateActiveTabIcon() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab?.id) {
+      await updateIconForTab(tab.id);
+      return;
+    }
+
+    const [fallbackTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (fallbackTab?.id) {
+      await updateIconForTab(fallbackTab.id);
+    }
+  } catch (error) {
+    console.warn("Could not query active tab:", error);
+  }
+}
+
+// Listen for tab activation (switching tabs)
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  if (tabId) updateIconForTab(tabId);
+});
+
+// Listen for navigation and URL updates
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  const hasUrl = Boolean(tab?.url || changeInfo?.url);
+  if (hasUrl || changeInfo?.status === "complete") {
+    updateIconForTab(tabId);
+  }
+});
+
+// Listen for window focus change (switching Chrome windows)
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId !== chrome.windows.WINDOW_ID_NONE) {
+    updateActiveTabIcon();
+  }
+});
+
+// Listen for direct status signals from content scripts and popup
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "DOMAIN_STATUS_CHANGED") {
+    const tabId = sender?.tab?.id;
+    setIconState(tabId, Boolean(message.enabled));
+    sendResponse({ ok: true });
+    return true;
+  }
+});
+
+// Lifecycle events
+chrome.runtime.onInstalled.addListener(() => {
+  updateActiveTabIcon();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  updateActiveTabIcon();
+});
+
+updateActiveTabIcon();
+
+
+
+
+
 

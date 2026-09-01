@@ -9,16 +9,21 @@ Manifest V3 Chrome Extension module for the AI Risk Assessment project.
 ```text
 extension/
 ├── manifest.json              # Extension metadata, permissions, & configuration
-├── icons/                     # Extension icons (16x16, 48x48, 128x128)
+├── icons/                     # Extension icons (active & inactive variants)
 │   ├── icon-16.png
+│   ├── icon-16-red.png
 │   ├── icon-48.png
-│   └── icon-128.png
+│   ├── icon-48-red.png
+│   ├── icon-128.png
+│   └── icon-128-red.png
+├── shared/                    # Shared utilities between background, content, and popup
+│   └── allowed-domains.js     # Domain normalization and allowlist matching logic
 ├── popup/                     # The UI popup when clicking the toolbar icon
 │   ├── popup.html             # Popup layout (strictly no inline scripts)
 │   ├── popup.css              # Popup styling (light & dark mode support)
-│   └── popup.js               # Popup interactivity & message dispatching
+│   └── popup.js               # Popup interactivity & status display
 ├── background/                # Background service worker (ephemeral)
-│   └── service-worker.js      # Lifecycle events & background listeners
+│   └── service-worker.js      # Lifecycle events, tab tracking, & dynamic icons
 ├── content/                   # Content scripts injected into web pages
 │   ├── content.js             # DOM manipulation & page interaction
 │   └── content.css            # Styles applied to injected page elements
