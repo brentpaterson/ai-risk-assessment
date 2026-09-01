@@ -10,12 +10,12 @@ Manifest V3 Chrome Extension module for the AI Risk Assessment project.
 extension/
 ├── manifest.json              # Extension metadata, permissions, & configuration
 ├── icons/                     # Extension icons (active & inactive variants)
-│   ├── icon-16.png
-│   ├── icon-16-red.png
-│   ├── icon-48.png
-│   ├── icon-48-red.png
-│   ├── icon-128.png
-│   └── icon-128-red.png
+│   ├── icon-16-on.png
+│   ├── icon-16-off.png
+│   ├── icon-48-on.png
+│   ├── icon-48-off.png
+│   ├── icon-128-on.png
+│   └── icon-128-off.png
 ├── shared/                    # Shared utilities between background, content, and popup
 │   └── allowed-domains.js     # Domain normalization and allowlist matching logic
 ├── popup/                     # The UI popup when clicking the toolbar icon

@@ -1,21 +1,21 @@
 importScripts("/shared/allowed-domains.js");
 
-const BLUE_ICONS = {
-  16: "/icons/icon-16.png",
-  48: "/icons/icon-48.png",
-  128: "/icons/icon-128.png"
+const ON_ICONS = {
+  16: "/icons/icon-16-on.png",
+  48: "/icons/icon-48-on.png",
+  128: "/icons/icon-128-on.png"
 };
 
-const RED_ICONS = {
-  16: "/icons/icon-16-red.png",
-  48: "/icons/icon-48-red.png",
-  128: "/icons/icon-128-red.png"
+const OFF_ICONS = {
+  16: "/icons/icon-16-off.png",
+  48: "/icons/icon-48-off.png",
+  128: "/icons/icon-128-off.png"
 };
-
 
 // Set icon state for a specific tab and sync the global action icon
 async function setIconState(tabId, enabled) {
-  const iconPaths = enabled ? BLUE_ICONS : RED_ICONS;
+  const iconPaths = enabled ? ON_ICONS : OFF_ICONS;
+
 
   if (tabId) {
     try {
