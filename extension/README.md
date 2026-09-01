@@ -17,7 +17,8 @@ extension/
 │   ├── icon-128-on.png
 │   └── icon-128-off.png
 ├── shared/                    # Shared utilities between background, content, and popup
-│   └── allowed-domains.js     # Domain normalization and allowlist matching logic
+│   ├── allowed-domains.js     # Domain normalization and allowlist matching logic
+│   └── platform-adapters.js   # Selectors & text extraction for multi-LLM platforms
 ├── popup/                     # The UI popup when clicking the toolbar icon
 │   ├── popup.html             # Popup layout (strictly no inline scripts)
 │   ├── popup.css              # Popup styling (light & dark mode support)

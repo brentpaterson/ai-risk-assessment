@@ -87,7 +87,7 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
   }
 });
 
-// Listen for direct status signals from content scripts and popup
+// Listen for direct status signals and intercepted prompts
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "DOMAIN_STATUS_CHANGED") {
     const tabId = sender?.tab?.id;
@@ -95,7 +95,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: true });
     return true;
   }
+
+  if (message?.type === "PROMPT_INTERCEPTED" && message?.payload) {
+    const { platform, domain, prompt, timestamp, url } = message.payload;
+    console.log(`[ServiceWorker] Intercepted outbound prompt on ${platform} (${domain}):`, prompt);
+
+    // Store in recent prompts history
+    (async () => {
+      try {
+        const { capturedPrompts = [] } = await chrome.storage.local.get("capturedPrompts");
+        const updated = [message.payload, ...capturedPrompts.slice(0, 49)];
+        await chrome.storage.local.set({ capturedPrompts: updated });
+        sendResponse({ success: true });
+      } catch (err) {
+        console.warn("[ServiceWorker] Could not save captured prompt:", err);
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+
+    return true; // Keep message channel open for async response
+  }
 });
+
 
 // Lifecycle events
 chrome.runtime.onInstalled.addListener(() => {

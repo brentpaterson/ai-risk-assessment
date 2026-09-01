@@ -40,12 +40,14 @@
       ],
       "js": [
         "shared/allowed-domains.js",
+        "shared/platform-adapters.js",
         "content/content.js"
       ],
       "run_at": "document_idle"
     }
   ]
 }
+
 
 
 
