@@ -424,8 +424,3 @@ function attachPromptListeners(adapter) {
     console.warn("AI Risk Assessment content script initialization error:", error);
   }
 })();
-
-
-
-
-

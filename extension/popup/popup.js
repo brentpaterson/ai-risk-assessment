@@ -32,7 +32,3 @@ async function updateStatus() {
 }
 
 document.addEventListener("DOMContentLoaded", updateStatus);
-
-
-
-

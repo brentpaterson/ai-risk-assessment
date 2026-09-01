@@ -147,9 +147,3 @@ chrome.runtime.onStartup.addListener(() => {
 });
 
 updateActiveTabIcon();
-
-
-
-
-
-
