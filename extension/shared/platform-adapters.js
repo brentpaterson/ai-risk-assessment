@@ -21,12 +21,38 @@ const PLATFORM_ADAPTERS = [
       "button[aria-label*='Ask']",
       "button.mb-1.mr-1"
     ],
+    assistantMessageSelectors: [
+      "[data-message-author-role='assistant']",
+      "div[data-testid*='conversation-turn']",
+      "article",
+      "div.agent-turn",
+      "div.markdown",
+      "main div.text-base",
+      "main div.whitespace-pre-wrap"
+    ],
+    stopButtonSelectors: [
+      "button[aria-label*='Stop']",
+      "button[data-testid='stop-button']",
+      "button.btn-neutral:has(rect)",
+      "button[aria-label*='Stop generating']"
+    ],
     extractText(element) {
       if (!element) return "";
       if (element.tagName === "TEXTAREA" || element.tagName === "INPUT") {
         return element.value.trim();
       }
       return (element.innerText || element.textContent || "").trim();
+    },
+    extractResponseText(element, promptText = "") {
+      if (!element) return "";
+      const clone = element.cloneNode(true);
+      // Strip UI buttons, svgs, user elements, and icons
+      clone.querySelectorAll?.("[data-message-author-role='user'], button, svg, [role='toolbar'], .sr-only").forEach((el) => el.remove());
+      let text = (clone.innerText || clone.textContent || "").trim();
+      if (promptText && text.startsWith(promptText)) {
+        text = text.slice(promptText.length).trim();
+      }
+      return text;
     }
   },
   {
@@ -43,9 +69,24 @@ const PLATFORM_ADAPTERS = [
       "button[aria-label*='Send']",
       "fieldset button:not([disabled])"
     ],
+    assistantMessageSelectors: [
+      ".font-claude-message",
+      "div[data-is-streaming]",
+      "div.grid-cols-1 .whitespace-pre-wrap"
+    ],
+    stopButtonSelectors: [
+      "button[aria-label*='Stop']",
+      "button[data-testid='stop-button']"
+    ],
     extractText(element) {
       if (!element) return "";
       return (element.innerText || element.textContent || "").trim();
+    },
+    extractResponseText(element) {
+      if (!element) return "";
+      const clone = element.cloneNode(true);
+      clone.querySelectorAll?.("button, svg, [role='toolbar']").forEach((el) => el.remove());
+      return (clone.innerText || clone.textContent || "").trim();
     }
   },
   {
@@ -62,10 +103,25 @@ const PLATFORM_ADAPTERS = [
       "button[aria-label*='Send message']",
       "button[aria-label*='Send']"
     ],
+    assistantMessageSelectors: [
+      "message-content",
+      "model-response",
+      "div.model-response-text"
+    ],
+    stopButtonSelectors: [
+      "button[aria-label*='Stop']",
+      "button.stop-button"
+    ],
     extractText(element) {
       if (!element) return "";
       if (element.tagName === "TEXTAREA") return element.value.trim();
       return (element.innerText || element.textContent || "").trim();
+    },
+    extractResponseText(element) {
+      if (!element) return "";
+      const clone = element.cloneNode(true);
+      clone.querySelectorAll?.("button, svg, [role='toolbar']").forEach((el) => el.remove());
+      return (clone.innerText || clone.textContent || "").trim();
     }
   },
   {
@@ -82,15 +138,31 @@ const PLATFORM_ADAPTERS = [
       "button[aria-label*='Submit']",
       "button"
     ],
+    assistantMessageSelectors: [
+      ".assistant-message",
+      ".bot-message",
+      ".ai-response",
+      ".markdown"
+    ],
+    stopButtonSelectors: [
+      "button[aria-label*='Stop']"
+    ],
     extractText(element) {
       if (!element) return "";
       if (element.tagName === "TEXTAREA" || element.tagName === "INPUT") {
         return element.value.trim();
       }
       return (element.innerText || element.textContent || "").trim();
+    },
+    extractResponseText(element) {
+      if (!element) return "";
+      const clone = element.cloneNode(true);
+      clone.querySelectorAll?.("button, svg").forEach((el) => el.remove());
+      return (clone.innerText || clone.textContent || "").trim();
     }
   }
 ];
+
 
 
 /**

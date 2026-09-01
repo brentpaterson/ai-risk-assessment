@@ -97,10 +97,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === "PROMPT_INTERCEPTED" && message?.payload) {
-    const { platform, domain, prompt, timestamp, url } = message.payload;
-    console.log(`[ServiceWorker] Intercepted outbound prompt on ${platform} (${domain}):`, prompt);
+    const { platform, domain, prompt } = message.payload;
+    console.log(`[ServiceWorker] Intercepted prompt on ${platform} (${domain}):`, prompt);
 
-    // Store in recent prompts history
     (async () => {
       try {
         const { capturedPrompts = [] } = await chrome.storage.local.get("capturedPrompts");
@@ -113,7 +112,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
     })();
 
-    return true; // Keep message channel open for async response
+    return true;
+  }
+
+  if (message?.type === "RESPONSE_INTERCEPTED" && message?.payload) {
+    const { platform, domain, prompt, response } = message.payload;
+    console.log(`[ServiceWorker] Intercepted response on ${platform} (${domain}):`, response);
+    console.log("[ServiceWorker] Full Turn:", { prompt, response });
+
+    (async () => {
+      try {
+        const { capturedSessions = [] } = await chrome.storage.local.get("capturedSessions");
+        const updated = [message.payload, ...capturedSessions.slice(0, 49)];
+        await chrome.storage.local.set({ capturedSessions: updated });
+        sendResponse({ success: true });
+      } catch (err) {
+        console.warn("[ServiceWorker] Could not save captured response session:", err);
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+
+    return true;
   }
 });
 

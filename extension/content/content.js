@@ -7,8 +7,256 @@ let activePromptDraft = "";
 let lastCapturedPrompt = "";
 let lastCapturedTime = 0;
 
+let activeMonitoringTimer = null;
+let activeObserver = null;
+
 /**
- * Dispatches the captured prompt payload to the background service worker.
+ * Cleans assistant text by removing buttons, svgs, user prompts, and UI noise.
+ */
+function cleanAssistantText(element, promptText = "") {
+  if (!element) return "";
+  const clone = element.cloneNode(true);
+  clone.querySelectorAll?.("[data-message-author-role='user'], button, svg, [role='toolbar'], .sr-only").forEach((el) => el.remove());
+  let text = (clone.innerText || clone.textContent || "").trim();
+  if (promptText && text.startsWith(promptText)) {
+    text = text.slice(promptText.length).trim();
+  }
+  return text;
+}
+
+/**
+ * Validates whether an extracted text block is an actual AI assistant message.
+ */
+function isValidAssistantText(text, promptText) {
+  if (!text || text.length < 2) return false;
+  if (text === promptText) return false;
+  if (promptText && text.toLowerCase().startsWith(promptText.toLowerCase()) && text.length === promptText.length) {
+    return false;
+  }
+
+  const lower = text.toLowerCase();
+
+  // Filter out ChatGPT UI controls, buttons, placeholders, and disclaimers
+  if (lower === "ask chatgpt" || lower === "log in" || lower === "sign up" || lower === "new chat") return false;
+  if (lower.includes("chatgpt is ai and can make mistakes")) return false;
+  if (lower.includes("get responses tailored to you")) return false;
+  if (lower.includes("log in to get answers based on saved chats")) return false;
+  if (lower.includes("see plans and pricing")) return false;
+
+  // Filter out sponsored ads (e.g. Odoo or conference widgets)
+  if (
+    lower.includes("odoo") ||
+    lower.includes("tech & business event") ||
+    lower.includes("sponsored") ||
+    lower.startsWith("ad\n") ||
+    lower.includes("\nad\n")
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Retrieves all valid assistant responses currently in the DOM.
+ */
+function getAllCurrentAssistantResponses(promptText = "") {
+  const main = document.querySelector("main") || document.body;
+  const elements = main.querySelectorAll("p, div.whitespace-pre-wrap, pre, div.markdown, article");
+  const responses = [];
+
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i];
+
+    // Exclude sidebars, forms, input textareas, headers, footers, and user messages
+    if (
+      el.closest("nav, aside, header, footer, form, #prompt-textarea, [contenteditable='true'], [data-message-author-role='user']")
+    ) {
+      continue;
+    }
+
+    // Exclude user messages
+    if (el.matches?.("[data-message-author-role='user']") || el.closest?.("[data-message-author-role='user']")) {
+      continue;
+    }
+
+    // Exclude ad elements
+    if (el.closest("[class*='ad-'], [class*='Ad'], [aria-label*='ad'], div:has(> img[alt*='Ad'])")) {
+      continue;
+    }
+
+    // Target the parent paragraph group if it does not contain the composer/form/user prompt
+    let container = el;
+    const parent = el.parentElement;
+    if (
+      parent &&
+      parent !== main &&
+      !parent.matches("nav, aside, header, footer, form, main") &&
+      !parent.querySelector("form, #prompt-textarea, nav, aside, [data-message-author-role='user']")
+    ) {
+      container = parent;
+    }
+
+    // Clean text by stripping buttons, svgs, images, toolbars
+    const clone = container.cloneNode(true);
+    clone.querySelectorAll?.("button, svg, [role='toolbar'], [role='button'], img, .sr-only").forEach((n) => n.remove());
+    const text = (clone.innerText || clone.textContent || "").trim();
+
+    if (isValidAssistantText(text, promptText)) {
+      const existingIndex = responses.findIndex((existing) => text.includes(existing) || existing.includes(text));
+      if (existingIndex === -1) {
+        responses.push(text);
+      } else if (text.length > responses[existingIndex].length) {
+        responses[existingIndex] = text;
+      }
+    }
+  }
+
+  return responses;
+}
+
+/**
+ * Checks if the generation stop button is currently active on the page.
+ */
+function isStopButtonVisible(adapter) {
+  for (const selector of adapter.stopButtonSelectors) {
+    const btn = document.querySelector(selector);
+    if (btn && btn.offsetParent !== null) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Safely dispatches a message to the extension runtime without throwing on context invalidation.
+ */
+function safeSendMessage(message) {
+  try {
+    if (typeof chrome !== "undefined" && chrome.runtime?.id && chrome.runtime?.sendMessage) {
+      chrome.runtime.sendMessage(message).catch((err) => {
+        if (!err?.message?.includes?.("Extension context invalidated")) {
+          console.debug("[AI Risk Assessment] Dispatch message error:", err);
+        }
+      });
+    }
+  } catch {
+    // Gracefully handle context invalidation if extension was reloaded in background
+  }
+}
+
+/**
+ * Finalizes and dispatches the intercepted response payload.
+ */
+function finalizeResponse(promptPayload, responseText, adapter) {
+  cleanupMonitor();
+
+  const payload = {
+    platform: promptPayload.platform,
+    domain: promptPayload.domain,
+    prompt: promptPayload.prompt,
+    response: responseText,
+    timestamp: new Date().toISOString(),
+    url: promptPayload.url
+  };
+
+  console.log(
+    `%c[AI Risk Assessment] Intercepted Response on ${adapter.name}:`,
+    "color: #16a34a; font-weight: bold; font-size: 13px;",
+    payload.response
+  );
+  console.log("[AI Risk Assessment] Complete Chat Session Payload:", payload);
+
+  safeSendMessage({
+    type: "RESPONSE_INTERCEPTED",
+    payload
+  });
+}
+
+/**
+ * Stops any active response monitoring intervals or observers.
+ */
+function cleanupMonitor() {
+  if (activeMonitoringTimer) {
+    clearInterval(activeMonitoringTimer);
+    activeMonitoringTimer = null;
+  }
+  if (activeObserver) {
+    activeObserver.disconnect();
+    activeObserver = null;
+  }
+}
+
+/**
+ * Monitors the real-time response stream and triggers completion when streaming finishes.
+ */
+function startResponseMonitoring(promptPayload, adapter) {
+  cleanupMonitor();
+
+  // Snapshot prior assistant responses in this conversation to ignore them
+  const baselineResponses = getAllCurrentAssistantResponses();
+  let lastObservedText = "";
+  let stableRounds = 0;
+  const startTime = Date.now();
+
+  const checkProgress = () => {
+    const currentResponses = getAllCurrentAssistantResponses(promptPayload.prompt);
+    let newResponseText = "";
+
+    // Find the latest response that was NOT present prior to prompt submission
+    for (let i = currentResponses.length - 1; i >= 0; i--) {
+      const candidate = currentResponses[i];
+      if (!baselineResponses.includes(candidate) && isValidAssistantText(candidate, promptPayload.prompt)) {
+        newResponseText = candidate;
+        break;
+      }
+    }
+
+    if (newResponseText) {
+      if (newResponseText === lastObservedText) {
+        stableRounds++;
+      } else {
+        stableRounds = 0;
+        lastObservedText = newResponseText;
+      }
+    }
+
+    const stopButtonPresent = isStopButtonVisible(adapter);
+    const elapsedMs = Date.now() - startTime;
+
+    // A response is complete only when the full stream finishes and text has stabilized
+    const isComplete =
+      lastObservedText &&
+      !stopButtonPresent &&
+      (stableRounds >= 4 || (elapsedMs > 2500 && stableRounds >= 2));
+
+    if (isComplete) {
+      finalizeResponse(promptPayload, lastObservedText, adapter);
+    } else if (elapsedMs > 120000) {
+      if (lastObservedText) {
+        finalizeResponse(promptPayload, lastObservedText, adapter);
+      } else {
+        cleanupMonitor();
+      }
+    }
+  };
+
+  activeMonitoringTimer = setInterval(checkProgress, 250);
+
+  try {
+    activeObserver = new MutationObserver(() => {
+      checkProgress();
+    });
+    activeObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
+  } catch (err) {
+    console.debug("Could not attach MutationObserver for response:", err);
+  }
+}
+
+
+
+/**
+ * Dispatches the captured prompt payload and starts listening for the assistant response.
  */
 function handlePromptCaptured(promptText, adapter) {
   const trimmed = (promptText || "").trim();
@@ -35,17 +283,17 @@ function handlePromptCaptured(promptText, adapter) {
     "color: #2563eb; font-weight: bold; font-size: 13px;",
     payload.prompt
   );
-  console.log("[AI Risk Assessment] Payload:", payload);
+  console.log("[AI Risk Assessment] Prompt Payload:", payload);
 
-  if (chrome?.runtime?.sendMessage) {
-    chrome.runtime.sendMessage({
-      type: "PROMPT_INTERCEPTED",
-      payload
-    }).catch((err) => {
-      console.debug("Could not dispatch prompt payload to background:", err);
-    });
-  }
+  safeSendMessage({
+    type: "PROMPT_INTERCEPTED",
+    payload
+  });
+
+  // Start monitoring the response stream
+  startResponseMonitoring(payload, adapter);
 }
+
 
 /**
  * Finds the prompt input element matching the platform adapter selectors.
@@ -165,9 +413,7 @@ function attachPromptListeners(adapter) {
     console.log(`%c[AI Risk Assessment] Initialized on ${window.location.hostname}`, "color: #2563eb; font-weight: bold;");
 
     // Notify background service worker that this tab is active
-    if (chrome?.runtime?.sendMessage) {
-      chrome.runtime.sendMessage({ type: "DOMAIN_STATUS_CHANGED", enabled: true }).catch(() => {});
-    }
+    safeSendMessage({ type: "DOMAIN_STATUS_CHANGED", enabled: true });
 
     // Resolve platform adapter and attach prompt listeners
     const adapter = typeof getPlatformAdapter === "function" ? getPlatformAdapter(hostname) : null;
