@@ -1,0 +1,209 @@
+/**
+ * AI Risk Assessment - Stream & SSE Monitor (Main World)
+ * Consumes ReadableStream responses, parses SSE data lines, tracks stream handoffs, and dispatches responses.
+ */
+
+const AIRiskStreamMonitor = {
+  /**
+   * Helper to parse SSE, raw JSON chunks, and stream responses from LLM backend APIs.
+   */
+  async monitor(responseClone, promptText, modelName, conversationId, activePromptGetter) {
+    if (!responseClone) return;
+
+    const partsMap = new Map();
+    let directAccumulated = "";
+    let detectedModel = modelName || "";
+    let detectedId = conversationId || "";
+    let isStreamDone = false;
+
+    const getFullResponse = () => {
+      if (partsMap.size > 0) {
+        return Array.from(partsMap.entries())
+          .sort((a, b) => a[0] - b[0])
+          .map((entry) => entry[1])
+          .join("\n\n")
+          .trim();
+      }
+      return directAccumulated.trim();
+    };
+
+    const dispatchResponse = () => {
+      const finalCleanText = getFullResponse();
+      if (finalCleanText && finalCleanText.length > 0) {
+        window.postMessage(
+          {
+            type: "AI_RISK_NETWORK_RESPONSE",
+            payload: {
+              platform: "ChatGPT",
+              domain: window.location.hostname,
+              prompt: promptText || (typeof activePromptGetter === "function" ? activePromptGetter() : ""),
+              response: finalCleanText,
+              model: detectedModel || "auto",
+              conversationId: detectedId,
+              timestamp: new Date().toISOString(),
+              url: window.location.href,
+              source: "network"
+            }
+          },
+          "*"
+        );
+      }
+    };
+
+    // 1. If response is standard JSON (not a stream)
+    const contentType = (responseClone.headers?.get("content-type") || "").toLowerCase();
+    if (contentType.includes("application/json")) {
+      try {
+        const json = await responseClone.json();
+        const extracted = AIRiskResponseExtractor.extract(json);
+        if (extracted) {
+          directAccumulated = extracted;
+          dispatchResponse();
+        }
+      } catch {}
+      return;
+    }
+
+    // 2. If response is a ReadableStream (SSE or chunked stream)
+    if (responseClone.body) {
+      try {
+        const reader = responseClone.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let currentPartIndex = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            isStreamDone = true;
+            break;
+          }
+
+          const chunk = decoder.decode(value, { stream: true });
+          const lines = chunk.split("\n");
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+
+            // Signal stream completion on [DONE]
+            if (trimmed.includes("[DONE]")) {
+              isStreamDone = true;
+              break;
+            }
+
+            const rawPayload = trimmed.startsWith("data:") ? trimmed.slice(5).trim() : trimmed;
+            if (!rawPayload.startsWith("{") && !rawPayload.startsWith("[")) {
+              continue;
+            }
+
+            try {
+              const parsed = JSON.parse(rawPayload);
+
+              const appendToPart = (index, text) => {
+                if (!text || typeof text !== "string") return;
+                const prev = partsMap.get(index) || "";
+                partsMap.set(index, prev + text);
+              };
+
+              // 1. Direct message objects with content.parts
+              const msg = parsed.message || parsed.v?.message || parsed.data?.message;
+              if (msg) {
+                const role = msg.author?.role || msg.role;
+                if (role === "assistant") {
+                  if (Array.isArray(msg.content?.parts)) {
+                    msg.content.parts.forEach((partText, idx) => {
+                      if (typeof partText === "string" && partText.length > 0) {
+                        partsMap.set(idx, partText);
+                      }
+                    });
+                  } else if (typeof msg.content?.text === "string" && msg.content.text.length > 0) {
+                    partsMap.set(0, msg.content.text);
+                  }
+                }
+                if (msg.metadata?.model_slug) {
+                  detectedModel = msg.metadata.model_slug;
+                }
+              }
+
+              // 2. Batch Patch Array: {"p":"","o":"patch","v":[...]}
+              if (parsed.o === "patch" && Array.isArray(parsed.v)) {
+                for (const patch of parsed.v) {
+                  const path = patch.p || "";
+                  if (typeof patch.v === "string" && (path.includes("/parts") || path.includes("/content"))) {
+                    const match = path.match(/\/parts\/(\d+)/);
+                    if (match) currentPartIndex = parseInt(match[1], 10);
+                    appendToPart(currentPartIndex, patch.v);
+                  }
+                }
+              }
+
+              // 3. Direct Path Delta: {"p":"/message/content/parts/0","o":"append","v":"..."}
+              else if (parsed.p && typeof parsed.v === "string") {
+                const path = parsed.p || "";
+                if (path.includes("/parts") || path.includes("/content")) {
+                  const match = path.match(/\/parts\/(\d+)/);
+                  if (match) currentPartIndex = parseInt(match[1], 10);
+                  appendToPart(currentPartIndex, parsed.v);
+                }
+              }
+
+              // 4. Subsequent Delta Chunk: {"v":" received successfully..."}
+              else if (typeof parsed.v === "string" && !parsed.p && !parsed.message) {
+                appendToPart(currentPartIndex, parsed.v);
+              }
+
+              // 5. Array Replacement: {"p":"/message/content/parts","v":["Part 0","Part 1"]}
+              else if (Array.isArray(parsed.v) && parsed.p?.includes("/parts")) {
+                parsed.v.forEach((partText, idx) => {
+                  if (typeof partText === "string") {
+                    partsMap.set(idx, partText);
+                  }
+                });
+              }
+
+              // 6. Claude / Standard delta chunks
+              else if (typeof parsed.delta?.text === "string") {
+                appendToPart(0, parsed.delta.text);
+              } else if (typeof parsed.completion === "string") {
+                appendToPart(0, parsed.completion);
+              }
+
+              // 7. Extract conversation ID
+              if (parsed.conversation_id || parsed.v?.conversation_id) {
+                detectedId = parsed.conversation_id || parsed.v?.conversation_id;
+              }
+
+              // 8. Stream Handoff Event (e.g. Pro reasoning models)
+              if (parsed.type === "stream_handoff") {
+                window.postMessage(
+                  {
+                    type: "AI_RISK_STREAM_HANDOFF",
+                    payload: {
+                      platform: "ChatGPT",
+                      domain: window.location.hostname,
+                      prompt: promptText || (typeof activePromptGetter === "function" ? activePromptGetter() : ""),
+                      model: detectedModel || "auto",
+                      conversationId: detectedId,
+                      timestamp: new Date().toISOString(),
+                      url: window.location.href
+                    }
+                  },
+                  "*"
+                );
+              }
+            } catch (jsonErr) {}
+          }
+
+          if (isStreamDone) {
+            break;
+          }
+        }
+
+        dispatchResponse();
+      } catch (err) {
+        dispatchResponse();
+      }
+    }
+  }
+};
+

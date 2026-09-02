@@ -1,4 +1,4 @@
-importScripts("/shared/allowed-domains.js");
+importScripts("/shared/constants.js", "/shared/allowed-domains.js", "/background/session-storage.js");
 
 const ON_ICONS = {
   16: "/icons/icon-16-on.png",
@@ -15,7 +15,6 @@ const OFF_ICONS = {
 // Set icon state for a specific tab and sync the global action icon
 async function setIconState(tabId, enabled) {
   const iconPaths = enabled ? ON_ICONS : OFF_ICONS;
-
 
   if (tabId) {
     try {
@@ -89,53 +88,34 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
 
 // Listen for direct status signals and intercepted prompts
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message?.type === "DOMAIN_STATUS_CHANGED") {
+  if (message?.type === AI_RISK_EVENTS.DOMAIN_STATUS_CHANGED) {
     const tabId = sender?.tab?.id;
     setIconState(tabId, Boolean(message.enabled));
     sendResponse({ ok: true });
     return true;
   }
 
-  if (message?.type === "PROMPT_INTERCEPTED" && message?.payload) {
+  if (message?.type === AI_RISK_EVENTS.PROMPT_INTERCEPTED && message?.payload) {
     const { platform, domain, prompt } = message.payload;
     console.log(`[ServiceWorker] Intercepted prompt on ${platform} (${domain}):`, prompt);
 
-    (async () => {
-      try {
-        const { capturedPrompts = [] } = await chrome.storage.local.get("capturedPrompts");
-        const updated = [message.payload, ...capturedPrompts.slice(0, 49)];
-        await chrome.storage.local.set({ capturedPrompts: updated });
-        sendResponse({ success: true });
-      } catch (err) {
-        console.warn("[ServiceWorker] Could not save captured prompt:", err);
-        sendResponse({ success: false, error: err.message });
-      }
-    })();
-
+    AIRiskStorageManager.savePrompt(message.payload).then((res) => {
+      sendResponse(res);
+    });
     return true;
   }
 
-  if (message?.type === "RESPONSE_INTERCEPTED" && message?.payload) {
+  if (message?.type === AI_RISK_EVENTS.RESPONSE_INTERCEPTED && message?.payload) {
     const { platform, domain, prompt, response } = message.payload;
     console.log(`[ServiceWorker] Intercepted response on ${platform} (${domain}):`, response);
     console.log("[ServiceWorker] Full Turn:", { prompt, response });
 
-    (async () => {
-      try {
-        const { capturedSessions = [] } = await chrome.storage.local.get("capturedSessions");
-        const updated = [message.payload, ...capturedSessions.slice(0, 49)];
-        await chrome.storage.local.set({ capturedSessions: updated });
-        sendResponse({ success: true });
-      } catch (err) {
-        console.warn("[ServiceWorker] Could not save captured response session:", err);
-        sendResponse({ success: false, error: err.message });
-      }
-    })();
-
+    AIRiskStorageManager.saveSession(message.payload).then((res) => {
+      sendResponse(res);
+    });
     return true;
   }
 });
-
 
 // Lifecycle events
 chrome.runtime.onInstalled.addListener(() => {

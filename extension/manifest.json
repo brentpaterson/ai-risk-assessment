@@ -36,7 +36,13 @@
         "*://openai.com/*"
       ],
       "js": [
-        "injected/network-interceptor.js"
+        "shared/constants.js",
+        "injected/extractors/prompt-extractor.js",
+        "injected/extractors/response-extractor.js",
+        "injected/stream-monitor.js",
+        "injected/fetch-interceptor.js",
+        "injected/websocket-interceptor.js",
+        "injected/interceptor-main.js"
       ],
       "world": "MAIN",
       "run_at": "document_start"
@@ -52,9 +58,14 @@
         "content/content.css"
       ],
       "js": [
+        "shared/constants.js",
+        "shared/logger.js",
         "shared/allowed-domains.js",
         "shared/platform-adapters.js",
-        "content/content.js"
+        "content/dom-prompt-listener.js",
+        "content/dom-response-monitor.js",
+        "content/network-bridge.js",
+        "content/content-main.js"
       ],
       "run_at": "document_idle"
     }
