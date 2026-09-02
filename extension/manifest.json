@@ -35,6 +35,19 @@
         "*://*.openai.com/*",
         "*://openai.com/*"
       ],
+      "js": [
+        "injected/network-interceptor.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "*://chatgpt.com/*",
+        "*://*.chatgpt.com/*",
+        "*://*.openai.com/*",
+        "*://openai.com/*"
+      ],
       "css": [
         "content/content.css"
       ],

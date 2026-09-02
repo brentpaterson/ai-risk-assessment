@@ -399,6 +399,43 @@ function attachPromptListeners(adapter) {
   console.log(`%c[AI Risk Assessment] Prompt listener active for ${adapter.name}`, "color: #16a34a; font-weight: bold;");
 }
 
+/**
+ * Listens for raw API payloads dispatched from the Main World network interceptor.
+ */
+function attachNetworkBridge() {
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || !event.data?.type) return;
+
+    if (event.data.type === "AI_RISK_NETWORK_PROMPT" && event.data.payload) {
+      const payload = event.data.payload;
+      console.log(
+        `%c[AI Risk Assessment] 🌐 Outbound API Prompt Intercepted [${payload.model || "auto"}]:`,
+        "color: #0284c7; font-weight: bold; font-size: 13px;",
+        payload.prompt
+      );
+      console.log("[AI Risk Assessment] 🌐 Network Prompt Payload:", payload);
+      safeSendMessage({
+        type: "PROMPT_INTERCEPTED",
+        payload
+      });
+    }
+
+    if (event.data.type === "AI_RISK_NETWORK_RESPONSE" && event.data.payload) {
+      const payload = event.data.payload;
+      console.log(
+        `%c[AI Risk Assessment] 🌐 Inbound API Response Intercepted [${payload.model || "auto"}]:`,
+        "color: #059669; font-weight: bold; font-size: 13px;",
+        payload.response
+      );
+      console.log("[AI Risk Assessment] 🌐 Complete Network Chat Session Payload:", payload);
+      safeSendMessage({
+        type: "RESPONSE_INTERCEPTED",
+        payload
+      });
+    }
+  });
+}
+
 // Initialize content script on allowed domains
 (async function init() {
   try {
@@ -415,7 +452,10 @@ function attachPromptListeners(adapter) {
     // Notify background service worker that this tab is active
     safeSendMessage({ type: "DOMAIN_STATUS_CHANGED", enabled: true });
 
-    // Resolve platform adapter and attach prompt listeners
+    // Attach Main World network bridge listener
+    attachNetworkBridge();
+
+    // Resolve platform adapter and attach DOM prompt listeners
     const adapter = typeof getPlatformAdapter === "function" ? getPlatformAdapter(hostname) : null;
     if (adapter) {
       attachPromptListeners(adapter);
@@ -424,3 +464,4 @@ function attachPromptListeners(adapter) {
     console.warn("AI Risk Assessment content script initialization error:", error);
   }
 })();
+

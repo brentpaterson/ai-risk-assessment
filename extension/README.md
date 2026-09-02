@@ -16,6 +16,8 @@ extension/
 │   ├── icon-48-off.png
 │   ├── icon-128-on.png
 │   └── icon-128-off.png
+├── injected/                  # Main World scripts injected at document_start
+│   └── network-interceptor.js # Hooks window.fetch to capture raw API JSON/SSE payloads
 ├── shared/                    # Shared utilities between background, content, and popup
 │   ├── allowed-domains.js     # Domain normalization and allowlist matching logic
 │   └── platform-adapters.js   # Selectors & text extraction for multi-LLM platforms
@@ -26,7 +28,7 @@ extension/
 ├── background/                # Background service worker (ephemeral)
 │   └── service-worker.js      # Lifecycle events, tab tracking, & dynamic icons
 ├── content/                   # Content scripts injected into web pages
-│   ├── content.js             # DOM manipulation & page interaction
+│   ├── content.js             # DOM prompt listeners, network event bridge, & response monitor
 │   └── content.css            # Styles applied to injected page elements
 └── README.md                  # Extension documentation
 ```
