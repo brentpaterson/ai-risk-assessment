@@ -15,9 +15,6 @@
   /**
    * Helper to identify if a URL is an AI conversation/completion endpoint.
    */
-  /**
-   * Helper to identify if a URL is an AI conversation/completion endpoint.
-   */
   function isChatEndpoint(url) {
     if (!url) return false;
     const u = String(url).toLowerCase();
