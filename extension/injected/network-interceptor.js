@@ -207,14 +207,6 @@
         const reader = responseClone.body.getReader();
         const decoder = new TextDecoder("utf-8");
         let currentPartIndex = 0;
-        let streamInactivityTimer = null;
-
-        const resetInactivityTimer = () => {
-          if (streamInactivityTimer) clearTimeout(streamInactivityTimer);
-          streamInactivityTimer = setTimeout(() => {
-            dispatchResponse();
-          }, 3500);
-        };
 
         while (true) {
           const { done, value } = await reader.read();
@@ -248,10 +240,29 @@
                 if (!text || typeof text !== "string") return;
                 const prev = partsMap.get(index) || "";
                 partsMap.set(index, prev + text);
-                resetInactivityTimer();
               };
 
-              // 1. Batch Patch Array: {"p":"","o":"patch","v":[...]}
+              // 1. Direct message objects with content.parts
+              const msg = parsed.message || parsed.v?.message || parsed.data?.message;
+              if (msg) {
+                const role = msg.author?.role || msg.role;
+                if (role === "assistant") {
+                  if (Array.isArray(msg.content?.parts)) {
+                    msg.content.parts.forEach((partText, idx) => {
+                      if (typeof partText === "string" && partText.length > 0) {
+                        partsMap.set(idx, partText);
+                      }
+                    });
+                  } else if (typeof msg.content?.text === "string" && msg.content.text.length > 0) {
+                    partsMap.set(0, msg.content.text);
+                  }
+                }
+                if (msg.metadata?.model_slug) {
+                  detectedModel = msg.metadata.model_slug;
+                }
+              }
+
+              // 2. Batch Patch Array: {"p":"","o":"patch","v":[...]}
               if (parsed.o === "patch" && Array.isArray(parsed.v)) {
                 for (const patch of parsed.v) {
                   const path = patch.p || "";
@@ -263,7 +274,7 @@
                 }
               }
 
-              // 2. Direct Path Delta: {"p":"/message/content/parts/0","o":"append","v":"Test prompt"}
+              // 3. Direct Path Delta: {"p":"/message/content/parts/0","o":"append","v":"..."}
               else if (parsed.p && typeof parsed.v === "string") {
                 const path = parsed.p || "";
                 if (path.includes("/parts") || path.includes("/content")) {
@@ -273,35 +284,49 @@
                 }
               }
 
-              // 3. Subsequent Delta Chunk: {"v":" received successfully. Everything appears..."}
+              // 4. Subsequent Delta Chunk: {"v":" received successfully..."}
               else if (typeof parsed.v === "string" && !parsed.p && !parsed.message) {
                 appendToPart(currentPartIndex, parsed.v);
               }
 
-              // 4. Array Replacement: {"p":"/message/content/parts","v":["Part 0","Part 1"]}
+              // 5. Array Replacement: {"p":"/message/content/parts","v":["Part 0","Part 1"]}
               else if (Array.isArray(parsed.v) && parsed.p?.includes("/parts")) {
                 parsed.v.forEach((partText, idx) => {
                   if (typeof partText === "string") {
                     partsMap.set(idx, partText);
                   }
                 });
-                resetInactivityTimer();
               }
 
-              // 5. Claude / Standard delta chunks
+              // 6. Claude / Standard delta chunks
               else if (typeof parsed.delta?.text === "string") {
                 appendToPart(0, parsed.delta.text);
               } else if (typeof parsed.completion === "string") {
                 appendToPart(0, parsed.completion);
               }
 
-              // 6. Extract model and conversation ID
-              const msg = parsed.message || parsed.v?.message;
-              if (msg?.metadata?.model_slug) {
-                detectedModel = msg.metadata.model_slug;
-              }
+              // 7. Extract conversation ID
               if (parsed.conversation_id || parsed.v?.conversation_id) {
                 detectedId = parsed.conversation_id || parsed.v?.conversation_id;
+              }
+
+              // 8. Stream Handoff Event (e.g. Pro reasoning models)
+              if (parsed.type === "stream_handoff") {
+                window.postMessage(
+                  {
+                    type: "AI_RISK_STREAM_HANDOFF",
+                    payload: {
+                      platform: "ChatGPT",
+                      domain: window.location.hostname,
+                      prompt: promptText || activeNetworkPrompt,
+                      model: detectedModel || "auto",
+                      conversationId: detectedId,
+                      timestamp: new Date().toISOString(),
+                      url: window.location.href
+                    }
+                  },
+                  "*"
+                );
               }
             } catch (jsonErr) {}
           }
@@ -311,7 +336,6 @@
           }
         }
 
-        if (streamInactivityTimer) clearTimeout(streamInactivityTimer);
         dispatchResponse();
       } catch (err) {
         dispatchResponse();
@@ -378,6 +402,87 @@
 
     return response;
   };
+
+  // 2. Hook window.WebSocket for live conduit / handoff streams
+  const OriginalWebSocket = window.WebSocket;
+  if (OriginalWebSocket) {
+    window.WebSocket = function (...args) {
+      const ws = new OriginalWebSocket(...args);
+
+      ws.addEventListener("message", async (event) => {
+        let rawText = "";
+        if (typeof event.data === "string") {
+          rawText = event.data;
+        } else if (event.data instanceof ArrayBuffer) {
+          rawText = new TextDecoder().decode(event.data);
+        } else if (event.data instanceof Blob) {
+          rawText = await event.data.text();
+        }
+
+        if (rawText) {
+          const trimmed = rawText.trim();
+          let payloadToProcess = trimmed;
+          if (trimmed.startsWith("data:")) {
+            payloadToProcess = trimmed.slice(5).trim();
+          }
+
+          try {
+            const parsed = JSON.parse(payloadToProcess);
+
+            // Check for conduit wrapped base64 body: {"body": "..."}
+            if (typeof parsed.body === "string") {
+              try {
+                const decodedBody = atob(parsed.body);
+                const innerParsed = JSON.parse(decodedBody.startsWith("data:") ? decodedBody.slice(5).trim() : decodedBody);
+                const innerText = extractResponseFromJsonObject(innerParsed);
+                if (innerText && activeNetworkPrompt) {
+                  window.postMessage(
+                    {
+                      type: "AI_RISK_NETWORK_RESPONSE",
+                      payload: {
+                        platform: "ChatGPT",
+                        domain: window.location.hostname,
+                        prompt: activeNetworkPrompt,
+                        response: innerText,
+                        model: "auto",
+                        timestamp: new Date().toISOString(),
+                        url: window.location.href,
+                        source: "websocket"
+                      }
+                    },
+                    "*"
+                  );
+                }
+              } catch {}
+            }
+
+            const extracted = extractResponseFromJsonObject(parsed);
+            if (extracted && activeNetworkPrompt) {
+              window.postMessage(
+                {
+                  type: "AI_RISK_NETWORK_RESPONSE",
+                  payload: {
+                    platform: "ChatGPT",
+                    domain: window.location.hostname,
+                    prompt: activeNetworkPrompt,
+                    response: extracted,
+                    model: "auto",
+                    timestamp: new Date().toISOString(),
+                    url: window.location.href,
+                    source: "websocket"
+                  }
+                },
+                "*"
+              );
+            }
+          } catch {}
+        }
+      });
+
+      return ws;
+    };
+    window.WebSocket.prototype = OriginalWebSocket.prototype;
+  }
 
   console.log("%c[AI Risk Assessment] 🌐 Network & Worker Interceptor active in Main World", "color: #059669; font-weight: bold;");
 })();

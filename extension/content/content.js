@@ -62,53 +62,67 @@ function isValidAssistantText(text, promptText) {
  * Retrieves all valid assistant responses currently in the DOM.
  */
 function getAllCurrentAssistantResponses(promptText = "") {
-  const main = document.querySelector("main") || document.body;
-  const elements = main.querySelectorAll("p, div.whitespace-pre-wrap, pre, div.markdown, article");
   const responses = [];
 
-  for (let i = 0; i < elements.length; i++) {
-    const el = elements[i];
+  // 1. Primary: Direct Assistant role containers
+  const assistantNodes = document.querySelectorAll(
+    "[data-message-author-role='assistant'], div[data-testid*='conversation-turn-assistant'], div.agent-turn, div.markdown"
+  );
 
-    // Exclude sidebars, forms, input textareas, headers, footers, and user messages
-    if (
-      el.closest("nav, aside, header, footer, form, #prompt-textarea, [contenteditable='true'], [data-message-author-role='user']")
-    ) {
+  for (const node of assistantNodes) {
+    // Exclude sidebars, forms, and user messages
+    if (node.closest("nav, aside, header, footer, form, #prompt-textarea, [data-message-author-role='user']")) {
       continue;
     }
-
-    // Exclude user messages
-    if (el.matches?.("[data-message-author-role='user']") || el.closest?.("[data-message-author-role='user']")) {
-      continue;
-    }
-
-    // Exclude ad elements
-    if (el.closest("[class*='ad-'], [class*='Ad'], [aria-label*='ad'], div:has(> img[alt*='Ad'])")) {
-      continue;
-    }
-
-    // Target the parent paragraph group if it does not contain the composer/form/user prompt
-    let container = el;
-    const parent = el.parentElement;
-    if (
-      parent &&
-      parent !== main &&
-      !parent.matches("nav, aside, header, footer, form, main") &&
-      !parent.querySelector("form, #prompt-textarea, nav, aside, [data-message-author-role='user']")
-    ) {
-      container = parent;
-    }
-
-    // Clean text by stripping buttons, svgs, images, toolbars
-    const clone = container.cloneNode(true);
+    const clone = node.cloneNode(true);
     clone.querySelectorAll?.("button, svg, [role='toolbar'], [role='button'], img, .sr-only").forEach((n) => n.remove());
     const text = (clone.innerText || clone.textContent || "").trim();
-
     if (isValidAssistantText(text, promptText)) {
       const existingIndex = responses.findIndex((existing) => text.includes(existing) || existing.includes(text));
       if (existingIndex === -1) {
         responses.push(text);
       } else if (text.length > responses[existingIndex].length) {
         responses[existingIndex] = text;
+      }
+    }
+  }
+
+  // 2. Fallback: Paragraph and container elements in main
+  if (responses.length === 0) {
+    const main = document.querySelector("main") || document.body;
+    const elements = main.querySelectorAll("p, div.whitespace-pre-wrap, pre, article");
+
+    for (let i = 0; i < elements.length; i++) {
+      const el = elements[i];
+      if (el.closest("nav, aside, header, footer, form, #prompt-textarea, [contenteditable='true'], [data-message-author-role='user']")) {
+        continue;
+      }
+      if (el.matches?.("[data-message-author-role='user']") || el.closest?.("[data-message-author-role='user']")) {
+        continue;
+      }
+
+      let container = el;
+      const parent = el.parentElement;
+      if (
+        parent &&
+        parent !== main &&
+        !parent.matches("nav, aside, header, footer, form, main") &&
+        !parent.querySelector("form, #prompt-textarea, nav, aside, [data-message-author-role='user']")
+      ) {
+        container = parent;
+      }
+
+      const clone = container.cloneNode(true);
+      clone.querySelectorAll?.("button, svg, [role='toolbar'], [role='button'], img, .sr-only").forEach((n) => n.remove());
+      const text = (clone.innerText || clone.textContent || "").trim();
+
+      if (isValidAssistantText(text, promptText)) {
+        const existingIndex = responses.findIndex((existing) => text.includes(existing) || existing.includes(text));
+        if (existingIndex === -1) {
+          responses.push(text);
+        } else if (text.length > responses[existingIndex].length) {
+          responses[existingIndex] = text;
+        }
       }
     }
   }
@@ -174,10 +188,13 @@ function finalizeResponse(promptPayload, responseText, adapter) {
   });
 }
 
+let currentMonitoringPrompt = "";
+
 /**
  * Stops any active response monitoring intervals or observers.
  */
 function cleanupMonitor() {
+  currentMonitoringPrompt = "";
   if (activeMonitoringTimer) {
     clearInterval(activeMonitoringTimer);
     activeMonitoringTimer = null;
@@ -192,18 +209,30 @@ function cleanupMonitor() {
  * Monitors the real-time response stream and triggers completion when streaming finishes.
  */
 function startResponseMonitoring(promptPayload, adapter) {
+  // If already actively monitoring this exact prompt, do not reset baseline
+  if (activeMonitoringTimer && currentMonitoringPrompt === promptPayload.prompt) {
+    return;
+  }
   cleanupMonitor();
+  currentMonitoringPrompt = promptPayload.prompt;
 
   const initialPath = window.location.pathname;
   // Snapshot prior assistant responses in this conversation to ignore them
-  const baselineResponses = getAllCurrentAssistantResponses();
+  const baselineResponses = getAllCurrentAssistantResponses(promptPayload.prompt);
+  const baselineCount = baselineResponses.length;
   let lastObservedText = "";
   let stableRounds = 0;
   const startTime = Date.now();
 
   const checkProgress = () => {
-    // If the user navigates to the home page or a different chat, abort immediately
-    if (window.location.pathname !== initialPath) {
+    // If user explicitly leaves an active chat to go back to the root homepage, abort
+    if (initialPath.startsWith("/c/") && (window.location.pathname === "/" || window.location.pathname === "")) {
+      cleanupMonitor();
+      return;
+    }
+
+    // If user switches from one chat thread to a completely different chat thread, abort
+    if (initialPath.startsWith("/c/") && window.location.pathname.startsWith("/c/") && window.location.pathname !== initialPath) {
       cleanupMonitor();
       return;
     }
@@ -211,12 +240,15 @@ function startResponseMonitoring(promptPayload, adapter) {
     const currentResponses = getAllCurrentAssistantResponses(promptPayload.prompt);
     let newResponseText = "";
 
-    // Find the latest response that was NOT present prior to prompt submission
-    for (let i = currentResponses.length - 1; i >= 0; i--) {
-      const candidate = currentResponses[i];
-      if (!baselineResponses.includes(candidate) && isValidAssistantText(candidate, promptPayload.prompt)) {
-        newResponseText = candidate;
-        break;
+    // 1. Check if a new turn was added beyond the baseline count
+    if (currentResponses.length > baselineCount) {
+      newResponseText = currentResponses[currentResponses.length - 1];
+    } else if (currentResponses.length > 0) {
+      // 2. Check the last turn to see if it grew longer or differed from the baseline snapshot
+      const lastCandidate = currentResponses[currentResponses.length - 1];
+      const baselineLast = baselineResponses[baselineResponses.length - 1] || "";
+      if (lastCandidate !== baselineLast && isValidAssistantText(lastCandidate, promptPayload.prompt)) {
+        newResponseText = lastCandidate;
       }
     }
 
@@ -240,7 +272,7 @@ function startResponseMonitoring(promptPayload, adapter) {
 
     if (isComplete) {
       finalizeResponse(promptPayload, lastObservedText, adapter);
-    } else if (elapsedMs > 120000) {
+    } else if (elapsedMs > 300000) {
       if (lastObservedText) {
         finalizeResponse(promptPayload, lastObservedText, adapter);
       } else {
@@ -249,7 +281,7 @@ function startResponseMonitoring(promptPayload, adapter) {
     }
   };
 
-  activeMonitoringTimer = setInterval(checkProgress, 250);
+  activeMonitoringTimer = setInterval(checkProgress, 500);
 
   try {
     activeObserver = new MutationObserver(() => {
@@ -412,7 +444,7 @@ function attachPromptListeners(adapter) {
 /**
  * Listens for raw API payloads dispatched from the Main World network interceptor.
  */
-function attachNetworkBridge() {
+function attachNetworkBridge(adapter) {
   window.addEventListener("message", (event) => {
     if (event.source !== window || !event.data?.type) return;
 
@@ -431,21 +463,35 @@ function attachNetworkBridge() {
         type: "PROMPT_INTERCEPTED",
         payload
       });
+
+      // Start standby DOM monitor in case of stream handoff
+      if (adapter) {
+        startResponseMonitoring(payload, adapter);
+      }
+    }
+
+    if (event.data.type === "AI_RISK_STREAM_HANDOFF" && event.data.payload) {
+      const payload = event.data.payload;
+      if (adapter) {
+        startResponseMonitoring(payload, adapter);
+      }
     }
 
     if (event.data.type === "AI_RISK_NETWORK_RESPONSE" && event.data.payload) {
-      cleanupMonitor();
-      const payload = event.data.payload;
-      console.log(
-        `%c[AI Risk Assessment] 📥 Inbound Response [${payload.model || "auto"}]:`,
-        "color: #059669; font-weight: bold; font-size: 13px;",
-        payload.response
-      );
-      console.log("[AI Risk Assessment] Full Session Payload:", payload);
-      safeSendMessage({
-        type: "RESPONSE_INTERCEPTED",
-        payload
-      });
+      if (event.data.payload.response && event.data.payload.response.length > 0) {
+        cleanupMonitor();
+        const payload = event.data.payload;
+        console.log(
+          `%c[AI Risk Assessment] 📥 Inbound Response [${payload.model || "auto"}]:`,
+          "color: #059669; font-weight: bold; font-size: 13px;",
+          payload.response
+        );
+        console.log("[AI Risk Assessment] Full Session Payload:", payload);
+        safeSendMessage({
+          type: "RESPONSE_INTERCEPTED",
+          payload
+        });
+      }
     }
   });
 }
@@ -466,11 +512,13 @@ function attachNetworkBridge() {
     // Notify background service worker that this tab is active
     safeSendMessage({ type: "DOMAIN_STATUS_CHANGED", enabled: true });
 
-    // Attach Main World network bridge listener
-    attachNetworkBridge();
-
-    // Resolve platform adapter and attach DOM prompt listeners
+    // Resolve platform adapter
     const adapter = typeof getPlatformAdapter === "function" ? getPlatformAdapter(hostname) : null;
+
+    // Attach Main World network bridge listener
+    attachNetworkBridge(adapter);
+
+    // Attach DOM prompt listeners
     if (adapter) {
       attachPromptListeners(adapter);
     }
