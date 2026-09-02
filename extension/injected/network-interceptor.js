@@ -167,7 +167,6 @@
       const finalCleanText = getFullResponse();
       if (finalCleanText && finalCleanText !== lastDispatchedResponse && finalCleanText.length > 0) {
         lastDispatchedResponse = finalCleanText;
-        console.log("%c[NetworkInterceptor] ✅ Complete Response Decoded from Network:", "color: #059669; font-weight: bold;", finalCleanText);
         window.postMessage(
           {
             type: "AI_RISK_NETWORK_RESPONSE",

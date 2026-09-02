@@ -38,6 +38,7 @@ function isValidAssistantText(text, promptText) {
 
   // Filter out ChatGPT UI controls, buttons, placeholders, and disclaimers
   if (lower === "ask chatgpt" || lower === "log in" || lower === "sign up" || lower === "new chat") return false;
+  if (lower.startsWith("how can i help") || lower.startsWith("what can i help with") || lower.startsWith("what are you working on")) return false;
   if (lower.includes("chatgpt is ai and can make mistakes")) return false;
   if (lower.includes("get responses tailored to you")) return false;
   if (lower.includes("log in to get answers based on saved chats")) return false;
@@ -193,6 +194,7 @@ function cleanupMonitor() {
 function startResponseMonitoring(promptPayload, adapter) {
   cleanupMonitor();
 
+  const initialPath = window.location.pathname;
   // Snapshot prior assistant responses in this conversation to ignore them
   const baselineResponses = getAllCurrentAssistantResponses();
   let lastObservedText = "";
@@ -200,6 +202,12 @@ function startResponseMonitoring(promptPayload, adapter) {
   const startTime = Date.now();
 
   const checkProgress = () => {
+    // If the user navigates to the home page or a different chat, abort immediately
+    if (window.location.pathname !== initialPath) {
+      cleanupMonitor();
+      return;
+    }
+
     const currentResponses = getAllCurrentAssistantResponses(promptPayload.prompt);
     let newResponseText = "";
 
@@ -255,6 +263,8 @@ function startResponseMonitoring(promptPayload, adapter) {
 
 
 
+let lastNetworkPromptCaptured = "";
+
 /**
  * Dispatches the captured prompt payload and starts listening for the assistant response.
  */
@@ -262,9 +272,9 @@ function handlePromptCaptured(promptText, adapter) {
   const trimmed = (promptText || "").trim();
   if (!trimmed) return;
 
-  // Debounce duplicate captures (e.g. if Enter and Send click occur simultaneously)
+  // Debounce duplicate captures
   const now = Date.now();
-  if (trimmed === lastCapturedPrompt && now - lastCapturedTime < 1000) {
+  if ((trimmed === lastCapturedPrompt || trimmed === lastNetworkPromptCaptured) && now - lastCapturedTime < 1500) {
     return;
   }
   lastCapturedPrompt = trimmed;
@@ -279,8 +289,8 @@ function handlePromptCaptured(promptText, adapter) {
   };
 
   console.log(
-    `%c[AI Risk Assessment] Intercepted Prompt on ${adapter.name}:`,
-    "color: #2563eb; font-weight: bold; font-size: 13px;",
+    `%c[AI Risk Assessment] 📤 Outbound Prompt (DOM):`,
+    "color: #0284c7; font-weight: bold; font-size: 13px;",
     payload.prompt
   );
   console.log("[AI Risk Assessment] Prompt Payload:", payload);
@@ -290,7 +300,7 @@ function handlePromptCaptured(promptText, adapter) {
     payload
   });
 
-  // Start monitoring the response stream
+  // Start monitoring the response stream fallback
   startResponseMonitoring(payload, adapter);
 }
 
@@ -396,7 +406,7 @@ function attachPromptListeners(adapter) {
   document.addEventListener("pointerdown", handleButtonSubmit, true);
   document.addEventListener("click", handleButtonSubmit, true);
 
-  console.log(`%c[AI Risk Assessment] Prompt listener active for ${adapter.name}`, "color: #16a34a; font-weight: bold;");
+  console.debug(`[AI Risk Assessment] Prompt listener active for ${adapter.name}`);
 }
 
 /**
@@ -408,12 +418,15 @@ function attachNetworkBridge() {
 
     if (event.data.type === "AI_RISK_NETWORK_PROMPT" && event.data.payload) {
       const payload = event.data.payload;
+      lastNetworkPromptCaptured = payload.prompt || "";
+      lastCapturedTime = Date.now();
+
       console.log(
-        `%c[AI Risk Assessment] 🌐 Outbound API Prompt Intercepted [${payload.model || "auto"}]:`,
+        `%c[AI Risk Assessment] 📤 Outbound Prompt [${payload.model || "auto"}]:`,
         "color: #0284c7; font-weight: bold; font-size: 13px;",
         payload.prompt
       );
-      console.log("[AI Risk Assessment] 🌐 Network Prompt Payload:", payload);
+      console.log("[AI Risk Assessment] Prompt Payload:", payload);
       safeSendMessage({
         type: "PROMPT_INTERCEPTED",
         payload
@@ -421,13 +434,14 @@ function attachNetworkBridge() {
     }
 
     if (event.data.type === "AI_RISK_NETWORK_RESPONSE" && event.data.payload) {
+      cleanupMonitor();
       const payload = event.data.payload;
       console.log(
-        `%c[AI Risk Assessment] 🌐 Inbound API Response Intercepted [${payload.model || "auto"}]:`,
+        `%c[AI Risk Assessment] 📥 Inbound Response [${payload.model || "auto"}]:`,
         "color: #059669; font-weight: bold; font-size: 13px;",
         payload.response
       );
-      console.log("[AI Risk Assessment] 🌐 Complete Network Chat Session Payload:", payload);
+      console.log("[AI Risk Assessment] Full Session Payload:", payload);
       safeSendMessage({
         type: "RESPONSE_INTERCEPTED",
         payload
