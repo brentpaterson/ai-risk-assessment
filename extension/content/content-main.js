@@ -34,8 +34,19 @@
     // Resolve platform adapter
     const adapter = typeof getPlatformAdapter === "function" ? getPlatformAdapter(hostname) : null;
 
+    // Track dispatched prompts to ensure exactly one authoritative response per turn
+    let lastDispatchedPrompt = "";
+    let lastDispatchedSource = "";
+
     // Handler for finalized response (from either DOM observer or Network stream)
-    function handleResponseFinalized(promptPayload, responseText, platAdapter) {
+    function handleResponseFinalized(promptPayload, responseText, platAdapter, source = "dom") {
+      // If Network already dispatched the authoritative response for this prompt, ignore secondary DOM finalize
+      if (lastDispatchedPrompt === promptPayload.prompt && lastDispatchedSource === "network" && source === "dom") {
+        return;
+      }
+
+      lastDispatchedPrompt = promptPayload.prompt;
+      lastDispatchedSource = source;
       AIRiskDOMResponseMonitor.cleanup();
 
       const payload = {
@@ -44,6 +55,7 @@
         prompt: promptPayload.prompt,
         response: responseText,
         model: promptPayload.model || "auto",
+        source: source,
         timestamp: new Date().toISOString(),
         url: promptPayload.url || window.location.href
       };
@@ -91,7 +103,9 @@
       });
 
       // Start standby DOM response monitor
-      AIRiskDOMResponseMonitor.start(payload, platAdapter, handleResponseFinalized);
+      AIRiskDOMResponseMonitor.start(payload, platAdapter, (p, text, ad) => {
+        handleResponseFinalized(p, text, ad, "dom");
+      });
     }
 
     // Attach Network Bridge (Main World -> Isolated World)
@@ -106,16 +120,20 @@
         });
 
         if (adapter) {
-          AIRiskDOMResponseMonitor.start(payload, adapter, handleResponseFinalized);
+          AIRiskDOMResponseMonitor.start(payload, adapter, (p, text, ad) => {
+            handleResponseFinalized(p, text, ad, "dom");
+          });
         }
       },
       onStreamHandoff(payload) {
         if (adapter) {
-          AIRiskDOMResponseMonitor.start(payload, adapter, handleResponseFinalized);
+          AIRiskDOMResponseMonitor.start(payload, adapter, (p, text, ad) => {
+            handleResponseFinalized(p, text, ad, "dom");
+          });
         }
       },
       onNetworkResponse(payload) {
-        handleResponseFinalized(payload, payload.response, adapter);
+        handleResponseFinalized(payload, payload.response, adapter, "network");
       }
     });
 

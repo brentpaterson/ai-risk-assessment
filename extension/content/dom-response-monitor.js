@@ -163,6 +163,8 @@ const AIRiskDOMResponseMonitor = {
     const baselineCount = baselineResponses.length;
     let lastObservedText = "";
     let stableRounds = 0;
+    let lastMutationTime = Date.now();
+    let lastTextChangeTime = Date.now();
     const startTime = Date.now();
 
     const checkProgress = () => {
@@ -191,23 +193,33 @@ const AIRiskDOMResponseMonitor = {
         }
       }
 
+      const now = Date.now();
       if (newResponseText) {
         if (newResponseText === lastObservedText) {
           stableRounds++;
         } else {
           stableRounds = 0;
+          lastTextChangeTime = now;
           lastObservedText = newResponseText;
         }
       }
 
       const stopButtonPresent = this.isStopButtonVisible(adapter);
-      const elapsedMs = Date.now() - startTime;
+      const elapsedMs = now - startTime;
+      const msSinceLastMutation = now - lastMutationTime;
+      const msSinceLastTextChange = now - lastTextChangeTime;
 
-      // Complete when the stop button disappears and text has stabilized
+      // Complete when:
+      // 1. We have non-empty text
+      // 2. Stop button is completely gone
+      // 3. No DOM mutations for at least 1,000ms (typewriter animations and flushes fully complete)
+      // 4. Text has stayed identical for at least 1,500ms (stableRounds >= 3 checks)
       const isComplete =
         lastObservedText &&
         !stopButtonPresent &&
-        (stableRounds >= 4 || (elapsedMs > 2500 && stableRounds >= 2));
+        msSinceLastMutation >= 1000 &&
+        msSinceLastTextChange >= 1500 &&
+        stableRounds >= 3;
 
       if (isComplete) {
         this.cleanup();
@@ -224,7 +236,7 @@ const AIRiskDOMResponseMonitor = {
 
     try {
       this.activeObserver = new MutationObserver(() => {
-        checkProgress();
+        lastMutationTime = Date.now();
       });
       this.activeObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
     } catch (err) {
