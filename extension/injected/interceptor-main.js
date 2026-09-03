@@ -22,6 +22,13 @@
     AIRiskWebSocketInterceptor.install(interceptorState);
   }
 
-  console.log("%c[AI Risk Assessment] 🌐 Network & Worker Interceptor active in Main World", "color: #059669; font-weight: bold;");
+  // Listen for logging state from the isolated content script
+  window.addEventListener("message", (event) => {
+    if (event.source === window && event.data?.type === "AI_RISK_LOGGING_STATE") {
+      if (event.data.enabled === true) {
+        console.log("%c[AI Risk Assessment] 🌐 Network & Worker Interceptor active in Main World", "color: #059669; font-weight: bold;");
+      }
+    }
+  });
 })();
 

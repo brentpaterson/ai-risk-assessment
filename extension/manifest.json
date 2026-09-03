@@ -59,6 +59,7 @@
       ],
       "js": [
         "shared/constants.js",
+        "shared/logging-config.js",
         "shared/logger.js",
         "shared/allowed-domains.js",
         "shared/platform-adapters.js",

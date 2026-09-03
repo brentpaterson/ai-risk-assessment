@@ -15,6 +15,16 @@
 
     AIRiskLogger.logInfo(`Initialized on ${window.location.hostname}`);
 
+    // Sync logging state to Main World
+    if (typeof AIRiskLoggingConfig !== "undefined") {
+      AIRiskLoggingConfig.isLoggingEnabled().then((enabled) => {
+        window.postMessage({ type: "AI_RISK_LOGGING_STATE", enabled }, "*");
+      });
+      AIRiskLoggingConfig.onLoggingChanged((enabled) => {
+        window.postMessage({ type: "AI_RISK_LOGGING_STATE", enabled }, "*");
+      });
+    }
+
     // Helper to safely dispatch messages to the background worker
     function safeSendMessage(message) {
       try {
@@ -95,7 +105,7 @@
       };
 
       AIRiskLogger.logOutboundPrompt(payload.prompt, "DOM", "DOM");
-      console.log("[AI Risk Assessment] Prompt Payload:", payload);
+      AIRiskLogger.logPromptPayload(payload);
 
       safeSendMessage({
         type: AI_RISK_EVENTS.PROMPT_INTERCEPTED,
@@ -112,7 +122,7 @@
     AIRiskNetworkBridge.attach(adapter, {
       onNetworkPrompt(payload) {
         AIRiskLogger.logOutboundPrompt(payload.prompt, payload.model || "auto", "network");
-        console.log("[AI Risk Assessment] Prompt Payload:", payload);
+        AIRiskLogger.logPromptPayload(payload);
 
         safeSendMessage({
           type: AI_RISK_EVENTS.PROMPT_INTERCEPTED,

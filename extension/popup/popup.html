@@ -29,10 +29,27 @@
             Assessment and protection features are active only on approved AI domains.
           </p>
         </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Settings</h2>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-label">Console Logging</span>
+              <span class="setting-desc">Print prompt & response badges to DevTools</span>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="loggingToggle" />
+              <span class="slider"></span>
+            </label>
+          </div>
+        </div>
       </main>
     </div>
 
     <script src="../shared/allowed-domains.js"></script>
+    <script src="../shared/logging-config.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

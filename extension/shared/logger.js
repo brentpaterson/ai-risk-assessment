@@ -4,6 +4,22 @@
  */
 
 const AIRiskLogger = {
+  enabled: false, // Default is OFF
+
+  /**
+   * Initializes logging state from user preferences.
+   */
+  init() {
+    if (typeof AIRiskLoggingConfig !== "undefined") {
+      AIRiskLoggingConfig.isLoggingEnabled().then((val) => {
+        this.enabled = val;
+      });
+      AIRiskLoggingConfig.onLoggingChanged((val) => {
+        this.enabled = val;
+      });
+    }
+  },
+
   /**
    * Redacts sensitive JWTs, bearer tokens, and hashes from console output.
    */
@@ -18,6 +34,7 @@ const AIRiskLogger = {
    * Styled badge for outbound prompt logging.
    */
   logOutboundPrompt(promptText, model = "auto", source = "DOM") {
+    if (!this.enabled) return;
     const cleanText = this.sanitize(promptText);
     const label = source === "network" ? `[${model}]` : `(${source})`;
     console.log(
@@ -31,6 +48,7 @@ const AIRiskLogger = {
    * Styled badge for inbound AI assistant response logging.
    */
   logInboundResponse(responseText, platform = "AI", model = "auto") {
+    if (!this.enabled) return;
     const cleanText = this.sanitize(responseText);
     const label = model && model !== "auto" ? `[${model}]` : `on ${platform}`;
     console.log(
@@ -41,9 +59,18 @@ const AIRiskLogger = {
   },
 
   /**
+   * Logs outbound prompt payload dictionary.
+   */
+  logPromptPayload(payload) {
+    if (!this.enabled) return;
+    console.log("[AI Risk Assessment] Prompt Payload:", payload);
+  },
+
+  /**
    * Logs complete session payload dictionary.
    */
   logSessionPayload(payload) {
+    if (!this.enabled) return;
     console.log("[AI Risk Assessment] Complete Chat Session Payload:", payload);
   },
 
@@ -51,9 +78,13 @@ const AIRiskLogger = {
    * Informational status badge.
    */
   logInfo(message) {
+    if (!this.enabled) return;
     console.log(`%c[AI Risk Assessment] ${message}`, "color: #2563eb; font-weight: bold;");
   }
 };
+
+// Initialize logger
+AIRiskLogger.init();
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { AIRiskLogger };

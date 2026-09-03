@@ -20,6 +20,7 @@ extension/
 │
 ├── shared/                          # Cross-context utilities (used by Background, Content, & Injected scripts)
 │   ├── constants.js                 # Shared event action constants (AI_RISK_EVENTS)
+│   ├── logging-config.js            # Logging configuration manager (controls on/off preferences)
 │   ├── logger.js                    # Styled console badge logger with automatic secret & token redaction
 │   ├── allowed-domains.js           # Domain normalization and whitelist matching rules
 │   └── platform-adapters.js         # Selectors & DOM extraction configurations for ChatGPT, Claude, Gemini

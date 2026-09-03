@@ -31,4 +31,24 @@ async function updateStatus() {
   }
 }
 
-document.addEventListener("DOMContentLoaded", updateStatus);
+/**
+ * Initializes and wires up the console logging toggle.
+ */
+async function initLoggingToggle() {
+  const loggingToggle = document.getElementById("loggingToggle");
+  if (!loggingToggle || typeof AIRiskLoggingConfig === "undefined") return;
+
+  // Load current saved state (defaults to false)
+  const isEnabled = await AIRiskLoggingConfig.isLoggingEnabled();
+  loggingToggle.checked = isEnabled;
+
+  // Save changes on user toggle
+  loggingToggle.addEventListener("change", async () => {
+    await AIRiskLoggingConfig.setLoggingEnabled(loggingToggle.checked);
+  });
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  updateStatus();
+  initLoggingToggle();
+});
