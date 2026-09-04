@@ -32,20 +32,50 @@ async function updateStatus() {
 }
 
 /**
- * Initializes and wires up the console logging toggle.
+ * Initializes and wires up console logging and complex logging toggles.
  */
 async function initLoggingToggle() {
   const loggingToggle = document.getElementById("loggingToggle");
+  const complexLoggingRow = document.getElementById("complexLoggingRow");
+  const complexLoggingToggle = document.getElementById("complexLoggingToggle");
+
   if (!loggingToggle || typeof AIRiskLoggingConfig === "undefined") return;
 
-  // Load current saved state (defaults to false)
-  const isEnabled = await AIRiskLoggingConfig.isLoggingEnabled();
-  loggingToggle.checked = isEnabled;
+  // Load current saved state
+  const { loggingEnabled, complexLoggingEnabled } = await AIRiskLoggingConfig.getAllConfig();
+  loggingToggle.checked = loggingEnabled;
+  if (complexLoggingToggle) {
+    complexLoggingToggle.checked = complexLoggingEnabled;
+  }
 
-  // Save changes on user toggle
+  // Update visibility of the complex logging row
+  const updateVisibility = (isConsoleOn) => {
+    if (complexLoggingRow) {
+      complexLoggingRow.style.display = isConsoleOn ? "flex" : "none";
+    }
+  };
+
+  updateVisibility(loggingEnabled);
+
+  // Main console logging toggle handler
   loggingToggle.addEventListener("change", async () => {
-    await AIRiskLoggingConfig.setLoggingEnabled(loggingToggle.checked);
+    const isChecked = loggingToggle.checked;
+    await AIRiskLoggingConfig.setLoggingEnabled(isChecked);
+    updateVisibility(isChecked);
+
+    // If main logging is turned off, automatically disable complex logging
+    if (!isChecked && complexLoggingToggle) {
+      complexLoggingToggle.checked = false;
+      await AIRiskLoggingConfig.setComplexLoggingEnabled(false);
+    }
   });
+
+  // Complex logging toggle handler
+  if (complexLoggingToggle) {
+    complexLoggingToggle.addEventListener("change", async () => {
+      await AIRiskLoggingConfig.setComplexLoggingEnabled(complexLoggingToggle.checked);
+    });
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {

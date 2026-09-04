@@ -9,7 +9,15 @@
 
   // Shared state between fetch and WebSocket interceptors in the Main World
   const interceptorState = {
-    activeNetworkPrompt: ""
+    activeNetworkPrompt: "",
+    loggingEnabled: false,
+    complexLoggingEnabled: false,
+
+    logComplex(tag, ...args) {
+      if (this.loggingEnabled && this.complexLoggingEnabled) {
+        console.log(`%c[Diagnostic ${tag}]`, "color: #8b5cf6; font-weight: bold;", ...args);
+      }
+    }
   };
 
   // 1. Install Fetch Hook
@@ -25,7 +33,9 @@
   // Listen for logging state from the isolated content script
   window.addEventListener("message", (event) => {
     if (event.source === window && event.data?.type === "AI_RISK_LOGGING_STATE") {
-      if (event.data.enabled === true) {
+      interceptorState.loggingEnabled = event.data.enabled === true;
+      interceptorState.complexLoggingEnabled = event.data.complexEnabled === true;
+      if (interceptorState.loggingEnabled) {
         console.log("%c[AI Risk Assessment] 🌐 Network & Worker Interceptor active in Main World", "color: #059669; font-weight: bold;");
       }
     }

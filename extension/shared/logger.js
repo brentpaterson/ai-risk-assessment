@@ -5,17 +5,20 @@
 
 const AIRiskLogger = {
   enabled: false, // Default is OFF
+  complexEnabled: false, // Default is OFF
 
   /**
    * Initializes logging state from user preferences.
    */
   init() {
     if (typeof AIRiskLoggingConfig !== "undefined") {
-      AIRiskLoggingConfig.isLoggingEnabled().then((val) => {
-        this.enabled = val;
+      AIRiskLoggingConfig.getAllConfig().then(({ loggingEnabled, complexLoggingEnabled }) => {
+        this.enabled = loggingEnabled;
+        this.complexEnabled = complexLoggingEnabled;
       });
-      AIRiskLoggingConfig.onLoggingChanged((val) => {
-        this.enabled = val;
+      AIRiskLoggingConfig.onLoggingChanged(({ loggingEnabled, complexLoggingEnabled }) => {
+        this.enabled = loggingEnabled;
+        this.complexEnabled = complexLoggingEnabled;
       });
     }
   },
@@ -80,6 +83,15 @@ const AIRiskLogger = {
   logInfo(message) {
     if (!this.enabled) return;
     console.log(`%c[AI Risk Assessment] ${message}`, "color: #2563eb; font-weight: bold;");
+  },
+
+  /**
+   * Verbose diagnostic / complex logging (SSE chunks, WebSocket packets, DOM checks).
+   * Only outputs if BOTH console logging and complex logging are enabled.
+   */
+  logComplex(tag, ...args) {
+    if (!this.enabled || !this.complexEnabled) return;
+    console.log(`%c[Diagnostic ${tag}]`, "color: #8b5cf6; font-weight: bold;", ...args);
   }
 };
 

@@ -13,6 +13,7 @@ const AIRiskWebSocketInterceptor = {
 
     window.WebSocket = function (...args) {
       const ws = new OriginalWebSocket(...args);
+      state.logComplex?.("WebSocket", "🔌 WebSocket connection opened:", args[0]);
 
       ws.addEventListener("message", async (event) => {
         let rawText = "";
@@ -26,6 +27,7 @@ const AIRiskWebSocketInterceptor = {
 
         if (rawText) {
           const trimmed = rawText.trim();
+          state.logComplex?.("WebSocket", "🔌 WS message packet:", trimmed.slice(0, 150));
           let payloadToProcess = trimmed;
           if (trimmed.startsWith("data:")) {
             payloadToProcess = trimmed.slice(5).trim();
@@ -38,6 +40,7 @@ const AIRiskWebSocketInterceptor = {
             if (typeof parsed.body === "string") {
               try {
                 const decodedBody = atob(parsed.body);
+                state.logComplex?.("WebSocket", "🔌 WS decoded Base64 conduit body:", decodedBody.slice(0, 150));
                 const innerParsed = JSON.parse(decodedBody.startsWith("data:") ? decodedBody.slice(5).trim() : decodedBody);
                 const innerText = AIRiskResponseExtractor.extract(innerParsed);
                 if (innerText && state.activeNetworkPrompt) {

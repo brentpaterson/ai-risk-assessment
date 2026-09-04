@@ -57,6 +57,7 @@ const AIRiskFetchInterceptor = {
       let conversationId = "";
 
       if (isMatch) {
+        state.logComplex?.("Fetch", "🎯 isChatEndpoint matched:", url);
         try {
           const bodyStr = await AIRiskFetchInterceptor.readRequestBody(input, init);
           if (bodyStr) {
@@ -95,14 +96,20 @@ const AIRiskFetchInterceptor = {
 
       // If this was a conversation request, clone and monitor the response stream asynchronously
       if (response.ok && isMatch) {
+        state.logComplex?.(
+          "Fetch",
+          `📥 Response for ${url}: status=${response.status}, contentType=${response.headers.get("content-type")}`
+        );
         try {
+          state.logComplex?.("Fetch", "🚀 Cloning response to monitor stream for:", url);
           const responseClone = response.clone();
           AIRiskStreamMonitor.monitor(
             responseClone,
             extractedPrompt || state.activeNetworkPrompt,
             modelName,
             conversationId,
-            () => state.activeNetworkPrompt
+            () => state.activeNetworkPrompt,
+            state
           );
         } catch (cloneErr) {
           console.debug("[NetworkInterceptor] Could not clone response stream:", cloneErr);

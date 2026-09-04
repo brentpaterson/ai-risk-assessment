@@ -7,7 +7,7 @@ const AIRiskStreamMonitor = {
   /**
    * Helper to parse SSE, raw JSON chunks, and stream responses from LLM backend APIs.
    */
-  async monitor(responseClone, promptText, modelName, conversationId, activePromptGetter) {
+  async monitor(responseClone, promptText, modelName, conversationId, activePromptGetter, state) {
     if (!responseClone) return;
 
     const partsMap = new Map();
@@ -29,6 +29,7 @@ const AIRiskStreamMonitor = {
 
     const dispatchResponse = () => {
       const finalCleanText = getFullResponse();
+      state?.logComplex?.("Stream", "🏁 dispatchResponse attempt. Text length:", finalCleanText.length);
       if (finalCleanText && finalCleanText.length > 0) {
         window.postMessage(
           {
@@ -66,6 +67,7 @@ const AIRiskStreamMonitor = {
 
     // 2. If response is a ReadableStream (SSE or chunked stream)
     if (responseClone.body) {
+      state?.logComplex?.("Stream", "🌊 Reader loop starting for response body stream...");
       try {
         const reader = responseClone.body.getReader();
         const decoder = new TextDecoder("utf-8");
@@ -85,8 +87,11 @@ const AIRiskStreamMonitor = {
             const trimmed = line.trim();
             if (!trimmed) continue;
 
+            state?.logComplex?.("Stream", "📦 SSE line:", trimmed.slice(0, 150));
+
             // Signal stream completion on [DONE]
             if (trimmed.includes("[DONE]")) {
+              state?.logComplex?.("Stream", "🏁 Found [DONE] in stream!");
               isStreamDone = true;
               break;
             }
@@ -175,6 +180,7 @@ const AIRiskStreamMonitor = {
 
               // 8. Stream Handoff Event (e.g. Pro reasoning models)
               if (parsed.type === "stream_handoff") {
+                state?.logComplex?.("Stream", "🔄 stream_handoff event received!");
                 window.postMessage(
                   {
                     type: "AI_RISK_STREAM_HANDOFF",

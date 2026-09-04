@@ -167,6 +167,8 @@ const AIRiskDOMResponseMonitor = {
     let lastTextChangeTime = Date.now();
     const startTime = Date.now();
 
+    AIRiskLogger.logComplex("DOM", "🚀 startResponseMonitoring initiated. baseline count:", baselineCount);
+
     const checkProgress = () => {
       // If user explicitly navigates back to homepage or switches threads, abort
       if (initialPath.startsWith("/c/") && (window.location.pathname === "/" || window.location.pathname === "")) {
@@ -209,6 +211,14 @@ const AIRiskDOMResponseMonitor = {
       const msSinceLastMutation = now - lastMutationTime;
       const msSinceLastTextChange = now - lastTextChangeTime;
 
+      AIRiskLogger.logComplex("DOM", "🔍 Progress check:", {
+        currentCount: currentResponses.length,
+        candidatePreview: (newResponseText || "").slice(0, 30),
+        stableRounds,
+        stopBtn: stopButtonPresent,
+        msSinceMutation: msSinceLastMutation
+      });
+
       // Complete when:
       // 1. We have non-empty text
       // 2. Stop button is completely gone
@@ -222,6 +232,7 @@ const AIRiskDOMResponseMonitor = {
         stableRounds >= 3;
 
       if (isComplete) {
+        AIRiskLogger.logComplex("DOM", "✅ Response complete detected! Length:", lastObservedText.length);
         this.cleanup();
         onFinalized(promptPayload, lastObservedText, adapter);
       } else if (elapsedMs > 300000) {

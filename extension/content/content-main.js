@@ -17,12 +17,19 @@
 
     // Sync logging state to Main World
     if (typeof AIRiskLoggingConfig !== "undefined") {
-      AIRiskLoggingConfig.isLoggingEnabled().then((enabled) => {
-        window.postMessage({ type: "AI_RISK_LOGGING_STATE", enabled }, "*");
-      });
-      AIRiskLoggingConfig.onLoggingChanged((enabled) => {
-        window.postMessage({ type: "AI_RISK_LOGGING_STATE", enabled }, "*");
-      });
+      const syncToMainWorld = (config) => {
+        window.postMessage(
+          {
+            type: "AI_RISK_LOGGING_STATE",
+            enabled: config.loggingEnabled,
+            complexEnabled: config.complexLoggingEnabled
+          },
+          "*"
+        );
+      };
+
+      AIRiskLoggingConfig.getAllConfig().then(syncToMainWorld);
+      AIRiskLoggingConfig.onLoggingChanged(syncToMainWorld);
     }
 
     // Helper to safely dispatch messages to the background worker
