@@ -10,6 +10,8 @@
   // Shared state between fetch and WebSocket interceptors in the Main World
   const interceptorState = {
     activeNetworkPrompt: "",
+    activeNetworkModel: "",
+    activeConversationId: "",
     loggingEnabled: false,
     complexLoggingEnabled: false,
 

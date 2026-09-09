@@ -8,7 +8,36 @@ const AIRiskResponseExtractor = {
    * Extracts clean assistant response text from a parsed JSON payload.
    */
   extract(obj) {
-    if (!obj || typeof obj !== "object") return "";
+    if (!obj) return "";
+    if (typeof obj === "string") return obj.trim();
+
+    // If obj is an array, iterate and collect from elements
+    if (Array.isArray(obj)) {
+      let combined = "";
+      for (const item of obj) {
+        const text = this.extract(item);
+        if (text) combined += text;
+      }
+      return combined;
+    }
+
+    if (typeof obj !== "object") return "";
+
+    // Unwrap nested payload containers (e.g. WebSocket messages)
+    if (obj.payload && typeof obj.payload === "object") {
+      const inner = this.extract(obj.payload);
+      if (inner) return inner;
+    }
+
+    // Unwrap base64 body if present
+    if (typeof obj.body === "string") {
+      try {
+        const decoded = atob(obj.body);
+        const parsed = JSON.parse(decoded.startsWith("data:") ? decoded.slice(5).trim() : decoded);
+        const inner = this.extract(parsed);
+        if (inner) return inner;
+      } catch {}
+    }
 
     // 1. JSON Patch array or single patch
     if (obj.o === "patch") {

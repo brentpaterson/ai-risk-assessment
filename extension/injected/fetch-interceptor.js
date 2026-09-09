@@ -68,6 +68,8 @@ const AIRiskFetchInterceptor = {
 
             if (extractedPrompt) {
               state.activeNetworkPrompt = extractedPrompt;
+              state.activeNetworkModel = modelName || "auto";
+              state.activeConversationId = conversationId || "";
               window.postMessage(
                 {
                   type: "AI_RISK_NETWORK_PROMPT",
