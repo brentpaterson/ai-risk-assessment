@@ -43,7 +43,7 @@ extension/
 │
 ├── background/                      # Background Service Worker (ephemeral event worker)
 │   ├── service-worker.js            # Lifecycle listeners, active tab tracking, & dynamic icon badge updates
-│   └── session-storage.js           # Persists captured prompts & full chat sessions to chrome.storage.local
+│   └── backend-dispatcher.js        # In-memory forwarding to local network backend (0 disk footprint)
 │
 └── popup/                           # Browser Action UI (toolbar popup)
     ├── popup.html                   # Popup layout (CSP compliant, no inline scripts)

@@ -1,4 +1,4 @@
-importScripts("/shared/constants.js", "/shared/allowed-domains.js", "/background/session-storage.js");
+importScripts("/shared/constants.js", "/shared/allowed-domains.js", "/background/backend-dispatcher.js");
 
 const ON_ICONS = {
   16: "/icons/icon-16-on.png",
@@ -96,21 +96,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === AI_RISK_EVENTS.PROMPT_INTERCEPTED && message?.payload) {
-    const { platform, domain, prompt } = message.payload;
-    console.log(`[ServiceWorker] Intercepted prompt on ${platform} (${domain}):`, prompt);
-
-    AIRiskStorageManager.savePrompt(message.payload).then((res) => {
+    AIRiskBackendDispatcher.dispatchPrompt(message.payload).then((res) => {
       sendResponse(res);
     });
     return true;
   }
 
   if (message?.type === AI_RISK_EVENTS.RESPONSE_INTERCEPTED && message?.payload) {
-    const { platform, domain, prompt, response } = message.payload;
-    console.log(`[ServiceWorker] Intercepted response on ${platform} (${domain}):`, response);
-    console.log("[ServiceWorker] Full Turn:", { prompt, response });
-
-    AIRiskStorageManager.saveSession(message.payload).then((res) => {
+    AIRiskBackendDispatcher.dispatchSession(message.payload).then((res) => {
       sendResponse(res);
     });
     return true;
@@ -119,6 +112,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 // Lifecycle events
 chrome.runtime.onInstalled.addListener(() => {
+  // Purge any legacy prompt/session data previously written to disk
+  chrome.storage.local.remove(["capturedPrompts", "capturedSessions"]).catch(() => {});
   updateActiveTabIcon();
 });
 
