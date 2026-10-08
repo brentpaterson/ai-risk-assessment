@@ -20,7 +20,7 @@
   "background": {
     "service_worker": "background/service-worker.js"
   },
-  "permissions": ["storage", "tabs"],
+  "permissions": ["storage", "tabs", "downloads"],
   "host_permissions": [
     "*://chatgpt.com/*",
     "*://*.chatgpt.com/*",

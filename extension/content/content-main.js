@@ -107,6 +107,7 @@
         platform: platAdapter.name,
         domain: window.location.hostname,
         prompt: trimmed,
+        source: "dom",
         timestamp: new Date().toISOString(),
         url: window.location.href
       };

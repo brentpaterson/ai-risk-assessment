@@ -1,4 +1,9 @@
-importScripts("/shared/constants.js", "/shared/allowed-domains.js", "/background/backend-dispatcher.js");
+importScripts(
+  "/shared/constants.js",
+  "/shared/allowed-domains.js",
+  "/background/backend-dispatcher.js",
+  "/background/log-saver.js"
+);
 
 const ON_ICONS = {
   16: "/icons/icon-16-on.png",
@@ -96,6 +101,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === AI_RISK_EVENTS.PROMPT_INTERCEPTED && message?.payload) {
+    if (typeof AIRiskLogSaver !== "undefined") {
+      AIRiskLogSaver.handlePrompt(message.payload);
+    }
     AIRiskBackendDispatcher.dispatchPrompt(message.payload).then((res) => {
       sendResponse(res);
     });
@@ -103,6 +111,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === AI_RISK_EVENTS.RESPONSE_INTERCEPTED && message?.payload) {
+    if (typeof AIRiskLogSaver !== "undefined") {
+      AIRiskLogSaver.handleResponse(message.payload);
+    }
     AIRiskBackendDispatcher.dispatchSession(message.payload).then((res) => {
       sendResponse(res);
     });
@@ -115,10 +126,19 @@ chrome.runtime.onInstalled.addListener(() => {
   // Purge any legacy prompt/session data previously written to disk
   chrome.storage.local.remove(["capturedPrompts", "capturedSessions"]).catch(() => {});
   updateActiveTabIcon();
+  if (typeof AIRiskLogSaver !== "undefined") {
+    AIRiskLogSaver.init();
+  }
 });
 
 chrome.runtime.onStartup.addListener(() => {
   updateActiveTabIcon();
+  if (typeof AIRiskLogSaver !== "undefined") {
+    AIRiskLogSaver.init();
+  }
 });
 
 updateActiveTabIcon();
+if (typeof AIRiskLogSaver !== "undefined") {
+  AIRiskLogSaver.init();
+}
