@@ -110,6 +110,23 @@ const AIRiskStreamMonitor = {
                 partsMap.set(index, prev + text);
               };
 
+              const isAssistantContentPath = (path) => {
+                if (!path || typeof path !== "string") return false;
+                const lower = path.toLowerCase();
+                if (
+                  lower.includes("/thought") ||
+                  lower.includes("/status") ||
+                  lower.includes("/metadata") ||
+                  lower.includes("/weight") ||
+                  lower.includes("/recipient") ||
+                  lower.includes("/end_turn") ||
+                  lower.includes("/finish")
+                ) {
+                  return false;
+                }
+                return lower.includes("/parts") || lower.includes("/content") || lower.includes("/text");
+              };
+
               // 1. Direct message objects with content.parts
               const msg = parsed.message || parsed.v?.message || parsed.data?.message;
               if (msg) {
@@ -130,14 +147,25 @@ const AIRiskStreamMonitor = {
                 }
               }
 
-              // 2. Batch Patch Array: {"p":"","o":"patch","v":[...]}
-              if (parsed.o === "patch" && Array.isArray(parsed.v)) {
-                for (const patch of parsed.v) {
-                  const path = patch.p || "";
-                  if (typeof patch.v === "string" && (path.includes("/parts") || path.includes("/content"))) {
-                    const match = path.match(/\/parts\/(\d+)/);
-                    if (match) currentPartIndex = parseInt(match[1], 10);
-                    appendToPart(currentPartIndex, patch.v);
+              // 2. Patch Array / Operations in parsed.v:
+              // Handles {"o":"patch","v":[...]} AND {"v":[{"p":"...","o":"append","v":"..."}],"c":4}
+              if (Array.isArray(parsed.v)) {
+                if (parsed.p?.includes("/parts") && typeof parsed.v[0] === "string") {
+                  // Direct array replacement: {"p":"/message/content/parts","v":["Part 0","Part 1"]}
+                  parsed.v.forEach((partText, idx) => {
+                    if (typeof partText === "string") {
+                      partsMap.set(idx, partText);
+                    }
+                  });
+                } else {
+                  for (const patch of parsed.v) {
+                    if (!patch || typeof patch !== "object") continue;
+                    const path = patch.p || "";
+                    if (typeof patch.v === "string" && isAssistantContentPath(path)) {
+                      const match = path.match(/\/parts\/(\d+)/);
+                      if (match) currentPartIndex = parseInt(match[1], 10);
+                      appendToPart(currentPartIndex, patch.v);
+                    }
                   }
                 }
               }
@@ -145,7 +173,7 @@ const AIRiskStreamMonitor = {
               // 3. Direct Path Delta: {"p":"/message/content/parts/0","o":"append","v":"..."}
               else if (parsed.p && typeof parsed.v === "string") {
                 const path = parsed.p || "";
-                if (path.includes("/parts") || path.includes("/content")) {
+                if (isAssistantContentPath(path)) {
                   const match = path.match(/\/parts\/(\d+)/);
                   if (match) currentPartIndex = parseInt(match[1], 10);
                   appendToPart(currentPartIndex, parsed.v);
@@ -157,18 +185,11 @@ const AIRiskStreamMonitor = {
                 appendToPart(currentPartIndex, parsed.v);
               }
 
-              // 5. Array Replacement: {"p":"/message/content/parts","v":["Part 0","Part 1"]}
-              else if (Array.isArray(parsed.v) && parsed.p?.includes("/parts")) {
-                parsed.v.forEach((partText, idx) => {
-                  if (typeof partText === "string") {
-                    partsMap.set(idx, partText);
-                  }
-                });
-              }
-
-              // 6. Claude / Standard delta chunks
+              // 5. Claude / OpenAI / Standard delta chunks
               else if (typeof parsed.delta?.text === "string") {
                 appendToPart(0, parsed.delta.text);
+              } else if (typeof parsed.delta?.content === "string") {
+                appendToPart(0, parsed.delta.content);
               } else if (typeof parsed.completion === "string") {
                 appendToPart(0, parsed.completion);
               }

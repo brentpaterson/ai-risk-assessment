@@ -5,6 +5,26 @@
 
 const AIRiskResponseExtractor = {
   /**
+   * Helper to verify if a JSON patch path is valid assistant content.
+   */
+  isAssistantPath(p) {
+    if (!p || typeof p !== "string") return false;
+    const lower = p.toLowerCase();
+    if (
+      lower.includes("/thought") ||
+      lower.includes("/status") ||
+      lower.includes("/metadata") ||
+      lower.includes("/weight") ||
+      lower.includes("/recipient") ||
+      lower.includes("/end_turn") ||
+      lower.includes("/finish")
+    ) {
+      return false;
+    }
+    return lower.includes("/parts") || lower.includes("/content") || lower.includes("/text");
+  },
+
+  /**
    * Extracts clean assistant response text from a parsed JSON payload.
    */
   extract(obj) {
@@ -39,20 +59,21 @@ const AIRiskResponseExtractor = {
       } catch {}
     }
 
-    // 1. JSON Patch array or single patch
-    if (obj.o === "patch") {
-      if (Array.isArray(obj.v)) {
-        let patchText = "";
-        for (const patch of obj.v) {
-          if (typeof patch.v === "string") {
-            const p = patch.p || "";
-            if (!p.includes("/status") && !p.includes("/metadata") && !p.includes("/weight") && !p.includes("/recipient")) {
-              patchText += patch.v;
-            }
+    // 1. JSON Patch array (with or without o: "patch")
+    if (Array.isArray(obj.v)) {
+      let patchText = "";
+      for (const patch of obj.v) {
+        if (!patch || typeof patch !== "object") continue;
+        if (typeof patch.v === "string") {
+          const p = patch.p || "";
+          if (this.isAssistantPath(p)) {
+            patchText += patch.v;
           }
         }
-        if (patchText) return patchText;
-      } else if (typeof obj.v === "string") {
+      }
+      if (patchText) return patchText;
+    } else if (obj.o === "patch" && typeof obj.v === "string") {
+      if (!obj.p || this.isAssistantPath(obj.p)) {
         return obj.v;
       }
     }
@@ -74,10 +95,13 @@ const AIRiskResponseExtractor = {
 
     // 3. Single Delta patch
     if (typeof obj.v === "string" && (obj.o === "append" || obj.o === "add" || obj.p)) {
-      return obj.v;
+      if (!obj.p || this.isAssistantPath(obj.p)) {
+        return obj.v;
+      }
     }
     if (typeof obj.delta === "string") return obj.delta;
     if (typeof obj.delta?.text === "string") return obj.delta.text;
+    if (typeof obj.delta?.content === "string") return obj.delta.content;
     if (typeof obj.d === "string") return obj.d;
 
     // 4. Direct string properties

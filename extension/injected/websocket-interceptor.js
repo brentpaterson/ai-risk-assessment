@@ -64,6 +64,23 @@ const AIRiskWebSocketInterceptor = {
         turnPartsMap.set(idx, prev + text);
       };
 
+      const isAssistantContentPath = (path) => {
+        if (!path || typeof path !== "string") return false;
+        const lower = path.toLowerCase();
+        if (
+          lower.includes("/thought") ||
+          lower.includes("/status") ||
+          lower.includes("/metadata") ||
+          lower.includes("/weight") ||
+          lower.includes("/recipient") ||
+          lower.includes("/end_turn") ||
+          lower.includes("/finish")
+        ) {
+          return false;
+        }
+        return lower.includes("/parts") || lower.includes("/content") || lower.includes("/text");
+      };
+
       const processStreamPayload = (payload) => {
         if (!payload || typeof payload !== "object") return;
 
@@ -94,17 +111,27 @@ const AIRiskWebSocketInterceptor = {
           }
         }
 
-        // Batch Patch Array: {"p":"","o":"patch","v":[...]}
-        if (payload.o === "patch" && Array.isArray(payload.v)) {
-          for (const patch of payload.v) {
-            const path = patch.p || "";
-            if (path.includes("/status") && patch.v === "finished_successfully") {
-              dispatchTurnResponse("status_finished");
-            }
-            if (typeof patch.v === "string" && (path.includes("/parts") || path.includes("/content"))) {
-              const match = path.match(/\/parts\/(\d+)/);
-              if (match) currentPartIndex = parseInt(match[1], 10);
-              appendToPart(currentPartIndex, patch.v);
+        // Batch Patch Array or Array operations: {"p":"","o":"patch","v":[...]} OR {"v":[...]}
+        if (Array.isArray(payload.v)) {
+          if (payload.p?.includes("/parts") && typeof payload.v[0] === "string") {
+            // Array Replacement: {"p":"/message/content/parts","v":["Part 0","Part 1"]}
+            payload.v.forEach((partText, idx) => {
+              if (typeof partText === "string") {
+                turnPartsMap.set(idx, partText);
+              }
+            });
+          } else {
+            for (const patch of payload.v) {
+              if (!patch || typeof patch !== "object") continue;
+              const path = patch.p || "";
+              if (path.includes("/status") && patch.v === "finished_successfully") {
+                dispatchTurnResponse("status_finished");
+              }
+              if (typeof patch.v === "string" && isAssistantContentPath(path)) {
+                const match = path.match(/\/parts\/(\d+)/);
+                if (match) currentPartIndex = parseInt(match[1], 10);
+                appendToPart(currentPartIndex, patch.v);
+              }
             }
           }
         }
@@ -112,7 +139,7 @@ const AIRiskWebSocketInterceptor = {
         // Direct Path Delta: {"p":"/message/content/parts/0","o":"append","v":"..."}
         else if (payload.p && typeof payload.v === "string") {
           const path = payload.p || "";
-          if (path.includes("/parts") || path.includes("/content")) {
+          if (isAssistantContentPath(path)) {
             const match = path.match(/\/parts\/(\d+)/);
             if (match) currentPartIndex = parseInt(match[1], 10);
             appendToPart(currentPartIndex, payload.v);
@@ -124,18 +151,11 @@ const AIRiskWebSocketInterceptor = {
           appendToPart(currentPartIndex, payload.v);
         }
 
-        // Array Replacement: {"p":"/message/content/parts","v":["Part 0","Part 1"]}
-        else if (Array.isArray(payload.v) && payload.p?.includes("/parts")) {
-          payload.v.forEach((partText, idx) => {
-            if (typeof partText === "string") {
-              turnPartsMap.set(idx, partText);
-            }
-          });
-        }
-
         // Standard delta chunks
         else if (typeof payload.delta?.text === "string") {
           appendToPart(0, payload.delta.text);
+        } else if (typeof payload.delta?.content === "string") {
+          appendToPart(0, payload.delta.content);
         } else if (typeof payload.completion === "string") {
           appendToPart(0, payload.completion);
         }

@@ -63,7 +63,7 @@ const AIRiskDOMResponseMonitor = {
         continue;
       }
       const clone = node.cloneNode(true);
-      clone.querySelectorAll?.("button, svg, [role='toolbar'], [role='button'], img, .sr-only").forEach((n) => n.remove());
+      clone.querySelectorAll?.("button, svg, [role='toolbar'], [role='button'], img, .sr-only, [data-testid*='thought'], [class*='thought'], details, summary").forEach((n) => n.remove());
       const text = (clone.innerText || clone.textContent || "").trim();
       if (this.isValidAssistantText(text, promptText)) {
         const existingIndex = responses.findIndex((existing) => text.includes(existing) || existing.includes(text));
@@ -101,7 +101,7 @@ const AIRiskDOMResponseMonitor = {
         }
 
         const clone = container.cloneNode(true);
-        clone.querySelectorAll?.("button, svg, [role='toolbar'], [role='button'], img, .sr-only").forEach((n) => n.remove());
+        clone.querySelectorAll?.("button, svg, [role='toolbar'], [role='button'], img, .sr-only, [data-testid*='thought'], [class*='thought'], details, summary").forEach((n) => n.remove());
         const text = (clone.innerText || clone.textContent || "").trim();
 
         if (this.isValidAssistantText(text, promptText)) {
