@@ -43,7 +43,8 @@ extension/
 │
 ├── background/                      # Background Service Worker (ephemeral event worker)
 │   ├── service-worker.js            # Lifecycle listeners, active tab tracking, & dynamic icon badge updates
-│   └── backend-dispatcher.js        # In-memory forwarding to local network backend (0 disk footprint)
+│   ├── log-saver.js                 # Deduplicates (Network over DOM) & sends entries via Native Messaging
+│   └── backend-dispatcher.js        # Optional real-time forwarding stub
 │
 └── popup/                           # Browser Action UI (toolbar popup)
     ├── popup.html                   # Popup layout (CSP compliant, no inline scripts)

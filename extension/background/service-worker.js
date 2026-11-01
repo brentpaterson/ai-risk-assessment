@@ -126,19 +126,10 @@ chrome.runtime.onInstalled.addListener(() => {
   // Purge any legacy prompt/session data previously written to disk
   chrome.storage.local.remove(["capturedPrompts", "capturedSessions"]).catch(() => {});
   updateActiveTabIcon();
-  if (typeof AIRiskLogSaver !== "undefined") {
-    AIRiskLogSaver.init();
-  }
 });
 
 chrome.runtime.onStartup.addListener(() => {
   updateActiveTabIcon();
-  if (typeof AIRiskLogSaver !== "undefined") {
-    AIRiskLogSaver.init();
-  }
 });
 
 updateActiveTabIcon();
-if (typeof AIRiskLogSaver !== "undefined") {
-  AIRiskLogSaver.init();
-}

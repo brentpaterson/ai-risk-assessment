@@ -3,6 +3,7 @@
   "name": "AI Risk Assessment",
   "version": "0.0.1",
   "description": "AI Risk Assessment Chrome Extension.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApGETaqMYfGHEZCe34MUYVbCaKCjfxGcgzNpzT9J5a1oHgJFhx/VhjcSV7LetQvDoEFVekJhwlNW/gLUZ3FQNtS+ALdpF16ouJDPWaR+ILaTtPY3+9fNp47ENLBBB/XXCCNeARRs+8Sdshc1VGYgCoE3KD/Xa69eKISIq1wEj5+S+tYswwHjlJ6DTvhn3eCoHCf/p4/FoB1CCEwDprmsqaa0m9VZyJY79gZE1NigLy83XrvOiNNC7snGuVQt3nJImBcysN7fgl/m1ona+zKEArftoLuu3yaPjzdsr5x0WXp2MdNiDkYGD5yZWejQZIpUF7AZ2TDhprxdm9K4GHD2UpwIDAQAB",
   "icons": {
     "16": "icons/icon-16-on.png",
     "48": "icons/icon-48-on.png",
@@ -20,7 +21,7 @@
   "background": {
     "service_worker": "background/service-worker.js"
   },
-  "permissions": ["storage", "tabs", "downloads"],
+  "permissions": ["storage", "tabs", "nativeMessaging"],
   "host_permissions": [
     "*://chatgpt.com/*",
     "*://*.chatgpt.com/*",
