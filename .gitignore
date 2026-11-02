@@ -19,6 +19,16 @@ yarn-debug.log*
 yarn-error.log*
 package-lock.json
 
+# Python & Local Databases
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.db
+*.db-shm
+*.db-wal
+backend/data/
+
 # Build & Archives
 *.zip
 *.crx

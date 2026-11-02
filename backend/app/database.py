@@ -1,0 +1,257 @@
+"""SQLite persistence layer for batches and paired conversation turns."""
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator, Optional
+
+from .config import DB_PATH
+
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS sync_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    hostname TEXT NOT NULL,
+    username TEXT NOT NULL,
+    user_domain TEXT NOT NULL DEFAULT '',
+    sent_at TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    entry_count INTEGER NOT NULL,
+    turns_created INTEGER NOT NULL DEFAULT 0,
+    turns_updated INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS chat_turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id INTEGER NOT NULL REFERENCES sync_batches(id),
+    hostname TEXT NOT NULL,
+    username TEXT NOT NULL,
+    user_domain TEXT NOT NULL DEFAULT '',
+    platform TEXT NOT NULL DEFAULT 'ChatGPT',
+    model TEXT NOT NULL DEFAULT 'auto',
+    prompt_text TEXT,
+    prompt_timestamp TEXT,
+    prompt_source TEXT,
+    response_text TEXT,
+    response_timestamp TEXT,
+    response_source TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    analysis_status TEXT NOT NULL DEFAULT 'pending',
+    risk_score REAL,
+    risk_level TEXT,
+    risk_categories TEXT,
+    risk_reasoning TEXT,
+    analyzed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_turns_analysis_status
+    ON chat_turns(analysis_status);
+
+CREATE INDEX IF NOT EXISTS idx_chat_turns_user_host
+    ON chat_turns(username, hostname);
+
+CREATE INDEX IF NOT EXISTS idx_chat_turns_open_prompt
+    ON chat_turns(hostname, username, platform)
+    WHERE prompt_text IS NOT NULL AND response_text IS NULL;
+"""
+
+
+@contextmanager
+def get_connection(db_path: Optional[Path] = None) -> Iterator[sqlite3.Connection]:
+    target_path = Path(db_path or DB_PATH)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(target_path), timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        yield conn
+    finally:
+        conn.close()
+
+
+def init_db(db_path: Optional[Path] = None) -> None:
+    with get_connection(db_path) as conn:
+        conn.executescript(SCHEMA_SQL)
+        conn.commit()
+
+
+def row_to_turn_dict(row: sqlite3.Row) -> dict:
+    raw_categories = row["risk_categories"]
+    categories: list[str] = []
+    if raw_categories:
+        try:
+            parsed = json.loads(raw_categories)
+            if isinstance(parsed, list):
+                categories = [str(item) for item in parsed]
+        except ValueError:
+            categories = []
+
+    return {
+        "id": row["id"],
+        "batchId": row["batch_id"],
+        "hostname": row["hostname"],
+        "username": row["username"],
+        "userDomain": row["user_domain"],
+        "platform": row["platform"],
+        "model": row["model"],
+        "promptText": row["prompt_text"],
+        "promptTimestamp": row["prompt_timestamp"],
+        "promptSource": row["prompt_source"],
+        "responseText": row["response_text"],
+        "responseTimestamp": row["response_timestamp"],
+        "responseSource": row["response_source"],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+        "analysisStatus": row["analysis_status"],
+        "riskScore": row["risk_score"],
+        "riskLevel": row["risk_level"],
+        "riskCategories": categories,
+        "riskReasoning": row["risk_reasoning"],
+        "analyzedAt": row["analyzed_at"],
+    }
+
+
+def row_to_batch_dict(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "hostname": row["hostname"],
+        "username": row["username"],
+        "userDomain": row["user_domain"],
+        "sentAt": row["sent_at"],
+        "receivedAt": row["received_at"],
+        "entryCount": row["entry_count"],
+        "turnsCreated": row["turns_created"],
+        "turnsUpdated": row["turns_updated"],
+    }
+
+
+def list_turns(
+    *,
+    username: Optional[str] = None,
+    hostname: Optional[str] = None,
+    platform: Optional[str] = None,
+    analysis_status: Optional[str] = None,
+    risk_level: Optional[str] = None,
+    paired_only: bool = False,
+    limit: int = 50,
+    offset: int = 0,
+    db_path: Optional[Path] = None,
+) -> tuple[int, list[dict]]:
+    clauses: list[str] = []
+    params: list[object] = []
+
+    if username:
+        clauses.append("LOWER(username) = LOWER(?)")
+        params.append(username)
+    if hostname:
+        clauses.append("LOWER(hostname) = LOWER(?)")
+        params.append(hostname)
+    if platform:
+        clauses.append("LOWER(platform) = LOWER(?)")
+        params.append(platform)
+    if analysis_status:
+        clauses.append("LOWER(analysis_status) = LOWER(?)")
+        params.append(analysis_status)
+    if risk_level:
+        clauses.append("LOWER(risk_level) = LOWER(?)")
+        params.append(risk_level)
+    if paired_only:
+        clauses.append("prompt_text IS NOT NULL AND response_text IS NOT NULL")
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+    with get_connection(db_path) as conn:
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM chat_turns {where_sql}", params
+        ).fetchone()[0]
+
+        rows = conn.execute(
+            f"""
+            SELECT * FROM chat_turns
+            {where_sql}
+            ORDER BY id DESC
+            LIMIT ? OFFSET ?
+            """,
+            [*params, limit, offset],
+        ).fetchall()
+
+    return int(total), [row_to_turn_dict(r) for r in rows]
+
+
+def get_turn_by_id(turn_id: int, db_path: Optional[Path] = None) -> Optional[dict]:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM chat_turns WHERE id = ?", (turn_id,)
+        ).fetchone()
+    return row_to_turn_dict(row) if row else None
+
+
+def list_batches(
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    db_path: Optional[Path] = None,
+) -> list[dict]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM sync_batches
+            ORDER BY id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (limit, offset),
+        ).fetchall()
+    return [row_to_batch_dict(r) for r in rows]
+
+
+def get_stats(db_path: Optional[Path] = None) -> dict:
+    with get_connection(db_path) as conn:
+        totals = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_turns,
+                SUM(CASE WHEN prompt_text IS NOT NULL AND response_text IS NOT NULL THEN 1 ELSE 0 END) AS paired_turns,
+                SUM(CASE WHEN prompt_text IS NOT NULL AND response_text IS NULL THEN 1 ELSE 0 END) AS unanswered_prompts,
+                SUM(CASE WHEN prompt_text IS NULL AND response_text IS NOT NULL THEN 1 ELSE 0 END) AS orphan_responses,
+                COUNT(DISTINCT LOWER(username)) AS unique_users,
+                COUNT(DISTINCT LOWER(hostname)) AS unique_machines
+            FROM chat_turns
+            """
+        ).fetchone()
+
+        batch_meta = conn.execute(
+            """
+            SELECT COUNT(*) AS total_batches, MAX(received_at) AS last_sync_at
+            FROM sync_batches
+            """
+        ).fetchone()
+
+        status_rows = conn.execute(
+            "SELECT analysis_status, COUNT(*) AS cnt FROM chat_turns GROUP BY analysis_status"
+        ).fetchall()
+
+        risk_rows = conn.execute(
+            "SELECT COALESCE(risk_level, 'unscored') AS lvl, COUNT(*) AS cnt FROM chat_turns GROUP BY lvl"
+        ).fetchall()
+
+        platform_rows = conn.execute(
+            "SELECT platform, COUNT(*) AS cnt FROM chat_turns GROUP BY platform"
+        ).fetchall()
+
+    return {
+        "totalTurns": int(totals["total_turns"] or 0),
+        "pairedTurns": int(totals["paired_turns"] or 0),
+        "unansweredPrompts": int(totals["unanswered_prompts"] or 0),
+        "orphanResponses": int(totals["orphan_responses"] or 0),
+        "totalBatches": int(batch_meta["total_batches"] or 0),
+        "lastSyncAt": batch_meta["last_sync_at"],
+        "uniqueUsers": int(totals["unique_users"] or 0),
+        "uniqueMachines": int(totals["unique_machines"] or 0),
+        "byAnalysisStatus": {r["analysis_status"]: int(r["cnt"]) for r in status_rows},
+        "byRiskLevel": {r["lvl"]: int(r["cnt"]) for r in risk_rows},
+        "byPlatform": {r["platform"]: int(r["cnt"]) for r in platform_rows},
+    }
+
