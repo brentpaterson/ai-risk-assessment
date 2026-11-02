@@ -37,9 +37,28 @@ powershell -ExecutionPolicy Bypass -File .\client-agent\install-dev.ps1
 
 This compiles `airisk-writer.exe` and `airisk-uploader.exe` using Windows' built-in .NET compiler, registers the `com.airisk.logger` Chrome Native Messaging host under `HKCU`, and registers the `AIRiskAssessmentLogSync` scheduled task for 6:00 AM and 6:00 PM.
 
-*(To remove the local host registration later, run `.\client-agent\uninstall-dev.ps1`.)*
-
 ### 2. Load the Chrome Extension
 1. Open `chrome://extensions` and enable **Developer mode**.
 2. Click **Load unpacked** and select the `extension/` folder (if previously loaded before the static `key` was added to `manifest.json`, remove the old entry and load it once so the pinned Extension ID `okcjejlmgffpepbaeipbfgjibnghgfnl` takes effect).
 3. Prompts and responses will automatically append to `%LocalAppData%\AIRiskAssessment\pending_logs.jsonl`.
+
+---
+
+## 🛠️ Useful PowerShell Commands
+
+```powershell
+# View locally queued prompt/response logs
+Get-Content "$env:LOCALAPPDATA\AIRiskAssessment\pending_logs.jsonl"
+
+# Check the 6am/6pm scheduled task status & next run time
+Get-ScheduledTask -TaskName "AIRiskAssessmentLogSync" | Get-ScheduledTaskInfo
+
+# Trigger a batch sync immediately on demand
+Start-ScheduledTask -TaskName "AIRiskAssessmentLogSync"
+
+# Check the outcome of the last sync attempt
+Get-Content "$env:LOCALAPPDATA\AIRiskAssessment\last_sync_status.json"
+
+# Uninstall the local Native Messaging host & scheduled task
+powershell -ExecutionPolicy Bypass -File .\client-agent\uninstall-dev.ps1
+```
