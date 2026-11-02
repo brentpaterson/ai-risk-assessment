@@ -21,19 +21,21 @@ ai-risk-assessment/
 
 1. **Prompt & Response Capture (`extension/`)**: Captures outbound user prompts and inbound AI responses on supported chat platforms. Network/WebSocket stream interception is used as the primary source, falling back to DOM capture only when network interception is unavailable (never logging both for the same turn).
 2. **Silent Single-File Logging (`client-agent/`)**: The extension sends each captured prompt or response via Chrome Native Messaging (`com.airisk.logger`) to a windowless Windows binary (`airisk-writer.exe`), which appends it as a JSON line to `%LocalAppData%\AIRiskAssessment\pending_logs.jsonl` with zero popups or user interruption.
-3. **Scheduled Batch Sync (6:00 AM / 6:00 PM)**: A scheduled Windows client task wakes at 6am and 6pm (or on next boot/wake if the machine was off/asleep), reads all accumulated entries from `pending_logs.jsonl`, sends them to the backend server on the local network, and deletes the processed logs *(upcoming)*.
-4. **Risk Scoring & Dashboard (`backend/`, `dashboard/`)**: The local-network LLM analyzes submitted turns across risk categories (secrets, PII, proprietary code, permission scope) and updates the dashboard.
+3. **Scheduled Batch Sync (6:00 AM / 6:00 PM)**: A windowless scheduled Windows task (`AIRiskAssessmentLogSync` running `airisk-uploader.exe`) wakes at 6am and 6pm (or on next boot/wake if the machine was off/asleep), atomically claims `pending_logs.jsonl`, posts the batch with machine/user attribution to the configured backend URL, and deletes the batch once confirmed (`200 OK`)—keeping logs queued if offline.
+4. **Risk Scoring & Dashboard (`backend/`, `dashboard/`)**: The local-network LLM analyzes submitted turns across risk categories (secrets, PII, proprietary code, permission scope) and updates the dashboard *(upcoming)*.
 
 ---
 
 ## 🚀 Local Setup (Windows)
 
-### 1. Register the Silent Local Log Writer
+### 1. Install the Client Agent (Logger + 6am/6pm Uploader)
 Run once in PowerShell from the repository root (no Administrator privileges required):
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\client-agent\install-dev.ps1
 ```
-This compiles `airisk-writer.exe` using Windows' built-in .NET compiler and registers the `com.airisk.logger` Native Messaging host for Chrome under `HKCU`.
+*(Optional: pass `-BackendUrl "http://<server-ip>:8000/api/logs/batch"` or edit `%LocalAppData%\AIRiskAssessment\config.json`.)*
+
+This compiles `airisk-writer.exe` and `airisk-uploader.exe` using Windows' built-in .NET compiler, registers the `com.airisk.logger` Chrome Native Messaging host under `HKCU`, and registers the `AIRiskAssessmentLogSync` scheduled task for 6:00 AM and 6:00 PM.
 
 *(To remove the local host registration later, run `.\client-agent\uninstall-dev.ps1`.)*
 
