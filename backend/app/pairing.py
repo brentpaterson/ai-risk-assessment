@@ -52,8 +52,8 @@ def is_within_pair_window(prompt_ts: Optional[str], response_ts: Optional[str]) 
 def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict:
     """
     Persists a 6am/6pm client batch in a single transaction, automatically pairing
-    each outbound prompt with its corresponding inbound response (including turns
-    that straddle a 6am/6pm upload boundary).
+    each outbound prompt (and any uploaded files) with its corresponding inbound
+    response (including turns that straddle a 6am/6pm upload boundary).
     """
     now_iso = datetime.now(timezone.utc).isoformat()
     ordered_entries = sort_entries_chronologically(payload.entries)
@@ -63,6 +63,7 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
     open_turn_by_platform: dict[str, dict] = {}
     affected_turn_ids: list[int] = []
     turns_updated = 0
+    files_saved = 0
 
     with get_connection(db_path) as conn:
         cursor = conn.execute(
@@ -96,6 +97,7 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
                     "response_text": None,
                     "response_timestamp": None,
                     "response_source": None,
+                    "files": list(entry.files),
                 }
                 new_turns.append(turn)
                 open_turn_by_platform[platform_key] = turn
@@ -167,6 +169,7 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
                             "response_text": entry.text,
                             "response_timestamp": entry.timestamp,
                             "response_source": entry.source or "network",
+                            "files": [],
                         }
                     )
 
@@ -198,7 +201,29 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
                     now_iso,
                 ),
             )
-            affected_turn_ids.append(int(turn_cursor.lastrowid))
+            turn_id = int(turn_cursor.lastrowid)
+            affected_turn_ids.append(turn_id)
+
+            for uploaded_file in turn.get("files", []):
+                conn.execute(
+                    """
+                    INSERT INTO turn_files (
+                        turn_id, filename, mime_type, size_bytes,
+                        encoding, truncated, content, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        turn_id,
+                        uploaded_file.filename or "unnamed_upload",
+                        uploaded_file.mimeType or "application/octet-stream",
+                        int(uploaded_file.sizeBytes or 0),
+                        uploaded_file.encoding or "utf-8",
+                        1 if uploaded_file.truncated else 0,
+                        uploaded_file.content or "",
+                        turn["prompt_timestamp"] or now_iso,
+                    ),
+                )
+                files_saved += 1
 
         conn.execute(
             """
@@ -219,5 +244,5 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
         "receivedEntries": len(ordered_entries),
         "turnsCreated": len(new_turns),
         "turnsPairedFromPreviousBatch": turns_updated,
+        "filesSaved": files_saved,
     }
-

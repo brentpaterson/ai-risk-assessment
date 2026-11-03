@@ -53,6 +53,7 @@ def get_turns(
     analysis_status: Optional[str] = Query(default=None),
     risk_level: Optional[str] = Query(default=None),
     paired_only: bool = Query(default=False),
+    include_file_content: bool = Query(default=True),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
@@ -63,6 +64,7 @@ def get_turns(
         analysis_status=analysis_status,
         risk_level=risk_level,
         paired_only=paired_only,
+        include_file_content=include_file_content,
         limit=limit,
         offset=offset,
     )
@@ -75,8 +77,11 @@ def get_turns(
 
 
 @app.get("/api/turns/{turn_id}", response_model=ChatTurnOut)
-def get_single_turn(turn_id: int) -> dict:
-    turn = get_turn_by_id(turn_id)
+def get_single_turn(
+    turn_id: int,
+    include_file_content: bool = Query(default=True),
+) -> dict:
+    turn = get_turn_by_id(turn_id, include_file_content=include_file_content)
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
     return turn
@@ -97,4 +102,3 @@ def get_summary_stats() -> dict:
 
 if __name__ == "__main__":
     uvicorn.run("app.main:app", host=HOST, port=PORT, reload=False)
-

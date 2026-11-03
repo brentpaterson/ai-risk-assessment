@@ -1,6 +1,7 @@
 /**
  * AI Risk Assessment - Fetch Interceptor (Main World)
- * Hooks window.fetch to inspect conversation requests, extract prompts, and clone response streams.
+ * Hooks window.fetch to inspect conversation requests, extract prompts & uploaded files,
+ * and clone response streams.
  */
 
 const AIRiskFetchInterceptor = {
@@ -10,10 +11,18 @@ const AIRiskFetchInterceptor = {
   isChatEndpoint(url) {
     if (!url) return false;
     const u = String(url).toLowerCase();
+    if (
+      u.includes("/conversation/init") ||
+      u.includes("/conversation/prepare") ||
+      u.includes("/conversation/gen_title")
+    ) {
+      return false;
+    }
     return (
       u.includes("/backend-api/conversation") ||
       u.includes("/backend-api/f/conversation") ||
       u.includes("/backend-anon/conversation") ||
+      u.includes("/backend-anon/f/conversation") ||
       u.includes("/unauth-mweb/conversation") ||
       u.includes("/chat_conversations/") ||
       u.includes("/chat/completions")
@@ -50,11 +59,13 @@ const AIRiskFetchInterceptor = {
     window.fetch = async function (...args) {
       const [input, init] = args;
       const url = typeof input === "string" ? input : input?.url || "";
+      const method = (init?.method || (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET") || "GET").toUpperCase();
 
-      const isMatch = AIRiskFetchInterceptor.isChatEndpoint(url);
+      const isMatch = method === "POST" && AIRiskFetchInterceptor.isChatEndpoint(url);
       let extractedPrompt = "";
       let modelName = "";
       let conversationId = "";
+      let isPromptTurn = false;
 
       if (isMatch) {
         state.logComplex?.("Fetch", "🎯 isChatEndpoint matched:", url);
@@ -63,13 +74,25 @@ const AIRiskFetchInterceptor = {
           if (bodyStr) {
             const parsedBody = JSON.parse(bodyStr);
             extractedPrompt = AIRiskPromptExtractor.extract(parsedBody);
+            const attachmentInfo =
+              typeof AIRiskPromptExtractor.extractAttachments === "function"
+                ? AIRiskPromptExtractor.extractAttachments(parsedBody)
+                : { isStructuredChatRequest: false, hasAttachmentsInPayload: false, hints: [] };
+
             modelName = parsedBody.model || "";
             conversationId = parsedBody.conversation_id || "";
 
-            if (extractedPrompt) {
+            if (extractedPrompt || attachmentInfo.hasAttachmentsInPayload) {
+              isPromptTurn = true;
+              const attachedFiles =
+                typeof AIRiskFileInterceptor !== "undefined"
+                  ? await AIRiskFileInterceptor.consumeForRequest(attachmentInfo)
+                  : [];
+
               state.activeNetworkPrompt = extractedPrompt;
               state.activeNetworkModel = modelName || "auto";
               state.activeConversationId = conversationId || "";
+
               window.postMessage(
                 {
                   type: "AI_RISK_NETWORK_PROMPT",
@@ -77,6 +100,7 @@ const AIRiskFetchInterceptor = {
                     platform: "ChatGPT",
                     domain: window.location.hostname,
                     prompt: extractedPrompt,
+                    files: attachedFiles,
                     model: modelName || "auto",
                     conversationId: conversationId,
                     timestamp: new Date().toISOString(),
@@ -96,8 +120,8 @@ const AIRiskFetchInterceptor = {
       // Call native fetch unaltered
       const response = await originalFetch.apply(this, args);
 
-      // If this was a conversation request, clone and monitor the response stream asynchronously
-      if (response.ok && isMatch) {
+      // If this was a conversation turn request, clone and monitor the response stream asynchronously
+      if (response.ok && isMatch && (isPromptTurn || state.activeNetworkPrompt)) {
         state.logComplex?.(
           "Fetch",
           `📥 Response for ${url}: status=${response.status}, contentType=${response.headers.get("content-type")}`
@@ -122,4 +146,3 @@ const AIRiskFetchInterceptor = {
     };
   }
 };
-

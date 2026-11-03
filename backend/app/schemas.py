@@ -4,6 +4,17 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 
+class UploadedFileIn(BaseModel):
+    """Single file attached to a user prompt captured by the Chrome extension."""
+
+    filename: str = "unnamed_upload"
+    mimeType: str = "application/octet-stream"
+    sizeBytes: int = Field(default=0, ge=0)
+    encoding: str = "utf-8"
+    truncated: bool = False
+    content: str = ""
+
+
 class LogEntryIn(BaseModel):
     """Single JSONL entry captured by the Chrome extension."""
 
@@ -13,6 +24,7 @@ class LogEntryIn(BaseModel):
     model: str = "auto"
     source: str = "network"
     text: str = ""
+    files: list[UploadedFileIn] = Field(default_factory=list)
 
 
 class BatchUploadIn(BaseModel):
@@ -32,6 +44,19 @@ class BatchUploadOut(BaseModel):
     receivedEntries: int
     turnsCreated: int
     turnsPairedFromPreviousBatch: int
+    filesSaved: int = 0
+
+
+class TurnFileOut(BaseModel):
+    id: int
+    turnId: int
+    filename: str
+    mimeType: str
+    sizeBytes: int
+    encoding: str
+    truncated: bool
+    content: Optional[str] = None
+    createdAt: str
 
 
 class ChatTurnOut(BaseModel):
@@ -48,6 +73,7 @@ class ChatTurnOut(BaseModel):
     responseText: Optional[str] = None
     responseTimestamp: Optional[str] = None
     responseSource: Optional[str] = None
+    files: list[TurnFileOut] = Field(default_factory=list)
     createdAt: str
     updatedAt: str
     analysisStatus: str
@@ -75,4 +101,3 @@ class SyncBatchOut(BaseModel):
     entryCount: int
     turnsCreated: int
     turnsUpdated: int
-

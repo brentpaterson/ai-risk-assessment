@@ -13,7 +13,7 @@ namespace AIRiskAssessment
         private const string LogMutexName = @"Local\AIRiskAssessmentLogMutex";
         private const string UploaderMutexName = @"Local\AIRiskAssessmentUploaderMutex";
         private const string DefaultBackendUrl = "http://localhost:8000/api/logs/batch";
-        private const int DefaultTimeoutSeconds = 15;
+        private const int DefaultTimeoutSeconds = 30;
 
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
 

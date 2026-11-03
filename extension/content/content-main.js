@@ -28,21 +28,22 @@
         );
       };
 
-      AIRiskLoggingConfig.getAllConfig().then(syncToMainWorld);
+      const initialConfig = await AIRiskLoggingConfig.getAllConfig();
+      syncToMainWorld(initialConfig);
       AIRiskLoggingConfig.onLoggingChanged(syncToMainWorld);
     }
 
     // Helper to safely dispatch messages to the background worker
-    function safeSendMessage(message) {
+    async function safeSendMessage(message) {
       try {
         if (typeof chrome !== "undefined" && chrome.runtime?.id && chrome.runtime?.sendMessage) {
-          chrome.runtime.sendMessage(message).catch((err) => {
-            if (!err?.message?.includes?.("Extension context invalidated")) {
-              console.debug("[AI Risk Assessment] Dispatch message error:", err);
-            }
-          });
+          await chrome.runtime.sendMessage(message);
         }
-      } catch {}
+      } catch (err) {
+        if (!err?.message?.includes?.("Extension context invalidated")) {
+          console.debug("[AI Risk Assessment] Dispatch message error:", err);
+        }
+      }
     }
 
     // Notify background service worker that this tab is active
@@ -52,24 +53,26 @@
     const adapter = typeof getPlatformAdapter === "function" ? getPlatformAdapter(hostname) : null;
 
     // Track dispatched prompts to ensure exactly one authoritative response per turn
-    let lastDispatchedPrompt = "";
+    let lastDispatchedPrompt = null;
     let lastDispatchedSource = "";
 
     // Handler for finalized response (from either DOM observer or Network stream)
     function handleResponseFinalized(promptPayload, responseText, platAdapter, source = "dom") {
+      const promptText = promptPayload.prompt || "";
+
       // If Network already dispatched the authoritative response for this prompt, ignore secondary DOM finalize
-      if (lastDispatchedPrompt === promptPayload.prompt && lastDispatchedSource === "network" && source === "dom") {
+      if (lastDispatchedPrompt === promptText && lastDispatchedSource === "network" && source === "dom") {
         return;
       }
 
-      lastDispatchedPrompt = promptPayload.prompt;
+      lastDispatchedPrompt = promptText;
       lastDispatchedSource = source;
       AIRiskDOMResponseMonitor.cleanup();
 
       const payload = {
         platform: promptPayload.platform || platAdapter?.name || "AI",
         domain: promptPayload.domain || window.location.hostname,
-        prompt: promptPayload.prompt,
+        prompt: promptText,
         response: responseText,
         model: promptPayload.model || "auto",
         source: source,
@@ -86,14 +89,20 @@
       });
     }
 
-    // Handler for captured outbound prompt (DOM)
+    // Handler for captured outbound prompt (DOM fallback)
     function handleDOMPromptCaptured(promptText, platAdapter) {
       const trimmed = (promptText || "").trim();
-      if (!trimmed) return;
+      const stagedFiles =
+        typeof AIRiskNetworkBridge !== "undefined"
+          ? AIRiskNetworkBridge.consumeStagedFilesSnapshot()
+          : [];
+
+      if (!trimmed && stagedFiles.length === 0) return;
 
       // Debounce duplicate captures
       const now = Date.now();
       if (
+        trimmed &&
         (trimmed === AIRiskDOMPromptListener.lastCapturedPrompt ||
           trimmed === AIRiskNetworkBridge.lastNetworkPromptCaptured) &&
         now - AIRiskDOMPromptListener.lastCapturedTime < 1500
@@ -107,12 +116,13 @@
         platform: platAdapter.name,
         domain: window.location.hostname,
         prompt: trimmed,
+        files: stagedFiles,
         source: "dom",
         timestamp: new Date().toISOString(),
         url: window.location.href
       };
 
-      AIRiskLogger.logOutboundPrompt(payload.prompt, "DOM", "DOM");
+      AIRiskLogger.logOutboundPrompt(payload.prompt, "DOM", "DOM", payload.files);
       AIRiskLogger.logPromptPayload(payload);
 
       safeSendMessage({
@@ -129,7 +139,12 @@
     // Attach Network Bridge (Main World -> Isolated World)
     AIRiskNetworkBridge.attach(adapter, {
       onNetworkPrompt(payload) {
-        AIRiskLogger.logOutboundPrompt(payload.prompt, payload.model || "auto", "network");
+        AIRiskLogger.logOutboundPrompt(
+          payload.prompt,
+          payload.model || "auto",
+          "network",
+          payload.files
+        );
         AIRiskLogger.logPromptPayload(payload);
 
         safeSendMessage({
@@ -163,4 +178,3 @@
     console.warn("[AI Risk Assessment] Content script initialization error:", error);
   }
 })();
-

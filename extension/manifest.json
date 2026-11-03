@@ -41,6 +41,7 @@
         "injected/extractors/prompt-extractor.js",
         "injected/extractors/response-extractor.js",
         "injected/stream-monitor.js",
+        "injected/file-interceptor.js",
         "injected/fetch-interceptor.js",
         "injected/websocket-interceptor.js",
         "injected/interceptor-main.js"

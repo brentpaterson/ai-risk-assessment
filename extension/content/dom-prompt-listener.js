@@ -63,6 +63,17 @@ const AIRiskDOMPromptListener = {
   },
 
   /**
+   * Checks if there are staged files waiting to be submitted with the prompt.
+   */
+  hasStagedFiles() {
+    return (
+      typeof AIRiskNetworkBridge !== "undefined" &&
+      Array.isArray(AIRiskNetworkBridge.stagedFilesSnapshot) &&
+      AIRiskNetworkBridge.stagedFilesSnapshot.length > 0
+    );
+  },
+
+  /**
    * Attaches real-time key, input, and click listeners to intercept user prompt submissions.
    */
   attach(adapter, onPromptCaptured) {
@@ -84,8 +95,8 @@ const AIRiskDOMPromptListener = {
         if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
           const inputEl = this.findInputElement(adapter) || document.activeElement;
           const currentText = this.extractTextFromTarget(inputEl, adapter) || this.activeDraft;
-          if (currentText) {
-            onPromptCaptured(currentText, adapter);
+          if (currentText || this.hasStagedFiles()) {
+            onPromptCaptured(currentText || "", adapter);
             setTimeout(() => { this.activeDraft = ""; }, 500);
           }
         }
@@ -98,8 +109,8 @@ const AIRiskDOMPromptListener = {
       if (this.isSendTrigger(event.target, adapter)) {
         const inputEl = this.findInputElement(adapter) || document.activeElement;
         const currentText = this.extractTextFromTarget(inputEl, adapter) || this.activeDraft;
-        if (currentText) {
-          onPromptCaptured(currentText, adapter);
+        if (currentText || this.hasStagedFiles()) {
+          onPromptCaptured(currentText || "", adapter);
           setTimeout(() => { this.activeDraft = ""; }, 500);
         }
       }
@@ -109,4 +120,3 @@ const AIRiskDOMPromptListener = {
     document.addEventListener("click", handleButtonSubmit, true);
   }
 };
-

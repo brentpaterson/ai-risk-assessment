@@ -19,10 +19,10 @@ ai-risk-assessment/
 
 ## 🔄 Application Flow
 
-1. **Prompt & Response Capture (`extension/`)**: Captures outbound user prompts and inbound AI responses on supported chat platforms. Network/WebSocket stream interception is used as the primary source, falling back to DOM capture only when network interception is unavailable (never logging both for the same turn).
+1. **Prompt, File, & Response Capture (`extension/`)**: Captures outbound user prompts, uploaded files (filenames + UTF-8 text or Base64 contents up to 5 MB/file), and inbound AI responses on supported chat platforms. Network/WebSocket stream interception is used as the primary source, falling back to DOM capture only when network interception is unavailable (never logging both for the same turn).
 2. **Silent Single-File Logging (`client-agent/`)**: The extension sends each captured prompt or response via Chrome Native Messaging (`com.airisk.logger`) to a windowless Windows binary (`airisk-writer.exe`), which appends it as a JSON line to `%LocalAppData%\AIRiskAssessment\pending_logs.jsonl` with zero popups or user interruption.
 3. **Scheduled Batch Sync (6:00 AM / 6:00 PM)**: A windowless scheduled Windows task (`AIRiskAssessmentLogSync` running `airisk-uploader.exe`) wakes at 6am and 6pm (or on next boot/wake if the machine was off/asleep), atomically claims `pending_logs.jsonl`, posts the batch with machine/user attribution to the configured backend URL, and deletes the batch once confirmed (`200 OK`)—keeping logs queued if offline.
-4. **Turn Pairing, Risk Scoring, & Dashboard (`backend/`, `dashboard/`)**: The FastAPI + SQLite backend ingests batches, pairs each prompt with its response in the database, and queues turns as `pending` for local-network LLM risk scoring and dashboard analytics *(AI scorer & dashboard upcoming)*.
+4. **Turn Pairing, File Storage, Risk Scoring, & Dashboard (`backend/`, `dashboard/`)**: The FastAPI + SQLite backend ingests batches, pairs each prompt with its response (`chat_turns`) and uploaded files (`turn_files`), and queues turns as `pending` for local-network LLM risk scoring and dashboard analytics *(AI scorer & dashboard upcoming)*.
 
 ---
 

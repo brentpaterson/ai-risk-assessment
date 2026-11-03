@@ -27,8 +27,9 @@ extension/
 │
 ├── injected/                        # Main World scripts (injected at document_start to hook page APIs)
 │   ├── extractors/
-│   │   ├── prompt-extractor.js      # Parses outbound prompts from diverse LLM request JSON schemas
+│   │   ├── prompt-extractor.js      # Parses outbound prompts & attachment metadata from LLM request schemas
 │   │   └── response-extractor.js    # Extracts text from SSE chunks, JSON-patches, and delta streams
+│   ├── file-interceptor.js          # Captures user-uploaded files (picker, drop, paste) as UTF-8 or Base64
 │   ├── stream-monitor.js            # Consumes ReadableStream responses, handles multi-part SSE & stream handoffs
 │   ├── fetch-interceptor.js         # Hooks window.fetch to capture AI API endpoints & clone response streams
 │   ├── websocket-interceptor.js     # Hooks window.WebSocket to decode conduit & Base64 live streaming frames

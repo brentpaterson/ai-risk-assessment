@@ -1,13 +1,13 @@
 /**
  * AI Risk Assessment - Interceptor Main Entry Point (Main World)
- * Initializes fetch and WebSocket interceptors in the web page execution context at document_start.
+ * Initializes file, fetch, and WebSocket interceptors in the web page execution context at document_start.
  */
 
 (function initMainWorldInterceptors() {
   if (window.__AI_RISK_INTERCEPTOR_INSTALLED__) return;
   window.__AI_RISK_INTERCEPTOR_INSTALLED__ = true;
 
-  // Shared state between fetch and WebSocket interceptors in the Main World
+  // Shared state between file, fetch, and WebSocket interceptors in the Main World
   const interceptorState = {
     activeNetworkPrompt: "",
     activeNetworkModel: "",
@@ -22,12 +22,17 @@
     }
   };
 
-  // 1. Install Fetch Hook
+  // 1. Install File Upload Hook
+  if (typeof AIRiskFileInterceptor !== "undefined") {
+    AIRiskFileInterceptor.install(interceptorState);
+  }
+
+  // 2. Install Fetch Hook
   if (typeof AIRiskFetchInterceptor !== "undefined") {
     AIRiskFetchInterceptor.install(interceptorState);
   }
 
-  // 2. Install WebSocket Hook
+  // 3. Install WebSocket Hook
   if (typeof AIRiskWebSocketInterceptor !== "undefined") {
     AIRiskWebSocketInterceptor.install(interceptorState);
   }
@@ -38,9 +43,11 @@
       interceptorState.loggingEnabled = event.data.enabled === true;
       interceptorState.complexLoggingEnabled = event.data.complexEnabled === true;
       if (interceptorState.loggingEnabled) {
-        console.log("%c[AI Risk Assessment] 🌐 Network & Worker Interceptor active in Main World", "color: #059669; font-weight: bold;");
+        console.log(
+          "%c[AI Risk Assessment] 🌐 Network & Worker Interceptor active in Main World",
+          "color: #059669; font-weight: bold;"
+        );
       }
     }
   });
 })();
-

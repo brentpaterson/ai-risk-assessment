@@ -1,11 +1,21 @@
 /**
  * AI Risk Assessment - Network Event Bridge (Content Script)
- * Listens for window postMessage events dispatched from the Main World network interceptor.
+ * Listens for window postMessage events dispatched from the Main World network & file interceptors.
  */
 
 const AIRiskNetworkBridge = {
   lastNetworkPromptCaptured: "",
   lastCapturedTime: 0,
+  stagedFilesSnapshot: [],
+
+  /**
+   * Returns and clears the latest staged files snapshot for DOM fallback capture.
+   */
+  consumeStagedFilesSnapshot() {
+    const copy = Array.isArray(this.stagedFilesSnapshot) ? [...this.stagedFilesSnapshot] : [];
+    this.stagedFilesSnapshot = [];
+    return copy;
+  },
 
   /**
    * Attaches the postMessage event listener.
@@ -16,11 +26,18 @@ const AIRiskNetworkBridge = {
     window.addEventListener("message", (event) => {
       if (event.source !== window || !event.data?.type) return;
 
-      // 1. Inbound Outbound Prompt from Fetch Interceptor
+      // 0. Live Staged File Snapshot from Main World File Interceptor
+      if (event.data.type === "AI_RISK_STAGED_FILES_SYNC") {
+        this.stagedFilesSnapshot = Array.isArray(event.data.files) ? event.data.files : [];
+        return;
+      }
+
+      // 1. Outbound Prompt (+ Attached Files) from Fetch Interceptor
       if (event.data.type === "AI_RISK_NETWORK_PROMPT" && event.data.payload) {
         const payload = event.data.payload;
         this.lastNetworkPromptCaptured = payload.prompt || "";
         this.lastCapturedTime = Date.now();
+        this.stagedFilesSnapshot = [];
 
         if (typeof onNetworkPrompt === "function") {
           onNetworkPrompt(payload);
@@ -47,4 +64,3 @@ const AIRiskNetworkBridge = {
     });
   }
 };
-

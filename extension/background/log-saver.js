@@ -2,8 +2,8 @@
  * AI Risk Assessment - Log Saver (Background Worker)
  *
  * Selects the authoritative prompt/response per turn (Network Intercept over DOM)
- * and forwards each entry via Chrome Native Messaging ("com.airisk.logger")
- * to be silently appended to a single local JSONL log file.
+ * and forwards each entry (including any uploaded files) via Chrome Native Messaging
+ * ("com.airisk.logger") to be silently appended to a single local JSONL log file.
  */
 
 const AIRiskLogSaver = {
@@ -12,7 +12,7 @@ const AIRiskLogSaver = {
   // Ephemeral in-memory state for debounce and deduplication
   pendingDomPrompt: null,
   domPromptTimer: null,
-  lastSavedPromptText: "",
+  lastSavedPromptKey: "",
   lastSavedPromptTime: 0,
   lastSavedPromptSource: "",
 
@@ -23,10 +23,21 @@ const AIRiskLogSaver = {
   lastSavedResponseSource: "",
 
   /**
-   * Builds a clean log record containing the prompt or response.
+   * Computes a deduplication signature combining prompt text and attached file descriptors.
+   */
+  computePromptKey(payload) {
+    const textPart = payload?.prompt || "";
+    const filesPart = Array.isArray(payload?.files)
+      ? payload.files.map((f) => `${f.filename || ""}:${f.sizeBytes || 0}`).join("|")
+      : "";
+    return `${textPart}::${filesPart}`;
+  },
+
+  /**
+   * Builds a clean log record containing the prompt (plus any uploaded files) or response.
    */
   buildEntry(type, payload, resolvedSource) {
-    return {
+    const entry = {
       timestamp: payload.timestamp || new Date().toISOString(),
       type,
       platform: payload.platform || "ChatGPT",
@@ -34,6 +45,19 @@ const AIRiskLogSaver = {
       source: resolvedSource,
       text: type === "prompt" ? (payload.prompt || "") : (payload.response || "")
     };
+
+    if (type === "prompt" && Array.isArray(payload.files) && payload.files.length > 0) {
+      entry.files = payload.files.map((f) => ({
+        filename: String(f.filename || "unnamed_upload"),
+        mimeType: String(f.mimeType || "application/octet-stream"),
+        sizeBytes: typeof f.sizeBytes === "number" ? f.sizeBytes : 0,
+        encoding: String(f.encoding || "utf-8"),
+        truncated: Boolean(f.truncated),
+        content: typeof f.content === "string" ? f.content : ""
+      }));
+    }
+
+    return entry;
   },
 
   /**
@@ -74,13 +98,16 @@ const AIRiskLogSaver = {
   },
 
   /**
-   * Handles an outbound prompt event.
+   * Handles an outbound prompt event (including file-only prompts).
    * Deduplication: Only saves Network Intercept if it exists; saves DOM only if Intercept does not exist.
    */
   handlePrompt(payload) {
-    if (!payload?.prompt) return;
+    const hasFiles = Array.isArray(payload?.files) && payload.files.length > 0;
+    if (!payload?.prompt && !hasFiles) return;
+
     const now = Date.now();
     const isNetwork = payload.source === "network";
+    const promptKey = this.computePromptKey(payload);
 
     if (isNetwork) {
       if (this.domPromptTimer) {
@@ -90,22 +117,23 @@ const AIRiskLogSaver = {
       }
 
       if (
-        this.lastSavedPromptText === payload.prompt &&
+        this.lastSavedPromptKey === promptKey &&
         this.lastSavedPromptSource === "network" &&
         now - this.lastSavedPromptTime < 2000
       ) {
         return;
       }
 
-      this.lastSavedPromptText = payload.prompt;
+      this.lastSavedPromptKey = promptKey;
       this.lastSavedPromptTime = now;
       this.lastSavedPromptSource = "network";
 
       this.commitEntry("prompt", payload, "network");
     } else {
       if (
-        this.lastSavedPromptText === payload.prompt &&
         this.lastSavedPromptSource === "network" &&
+        (this.lastSavedPromptKey === promptKey ||
+          (payload.prompt && this.lastSavedPromptKey.startsWith(`${payload.prompt}::`))) &&
         now - this.lastSavedPromptTime < 4000
       ) {
         return;
@@ -120,7 +148,7 @@ const AIRiskLogSaver = {
           this.pendingDomPrompt = null;
           this.domPromptTimer = null;
 
-          this.lastSavedPromptText = domPayload.prompt;
+          this.lastSavedPromptKey = this.computePromptKey(domPayload);
           this.lastSavedPromptTime = Date.now();
           this.lastSavedPromptSource = "dom";
 

@@ -10,16 +10,15 @@ const AIRiskLogger = {
   /**
    * Initializes logging state from user preferences.
    */
-  init() {
+  async init() {
     if (typeof AIRiskLoggingConfig !== "undefined") {
-      AIRiskLoggingConfig.getAllConfig().then(({ loggingEnabled, complexLoggingEnabled }) => {
-        this.enabled = loggingEnabled;
-        this.complexEnabled = complexLoggingEnabled;
-      });
       AIRiskLoggingConfig.onLoggingChanged(({ loggingEnabled, complexLoggingEnabled }) => {
         this.enabled = loggingEnabled;
         this.complexEnabled = complexLoggingEnabled;
       });
+      const { loggingEnabled, complexLoggingEnabled } = await AIRiskLoggingConfig.getAllConfig();
+      this.enabled = loggingEnabled;
+      this.complexEnabled = complexLoggingEnabled;
     }
   },
 
@@ -34,16 +33,43 @@ const AIRiskLogger = {
   },
 
   /**
+   * Builds a lightweight copy of payload for console display so multi-MB file contents do not freeze DevTools.
+   */
+  summarizePayloadForConsole(payload) {
+    if (!payload || !Array.isArray(payload.files) || payload.files.length === 0) {
+      return payload;
+    }
+    return {
+      ...payload,
+      files: payload.files.map((f) => ({
+        filename: f.filename,
+        mimeType: f.mimeType,
+        sizeBytes: f.sizeBytes,
+        encoding: f.encoding,
+        truncated: f.truncated,
+        contentPreview:
+          typeof f.content === "string" && f.content.length > 200
+            ? `${f.content.slice(0, 200)}... (${f.content.length} chars)`
+            : f.content
+      }))
+    };
+  },
+
+  /**
    * Styled badge for outbound prompt logging.
    */
-  logOutboundPrompt(promptText, model = "auto", source = "DOM") {
+  logOutboundPrompt(promptText, model = "auto", source = "DOM", files = []) {
     if (!this.enabled) return;
-    const cleanText = this.sanitize(promptText);
+    const cleanText = this.sanitize(promptText || "");
     const label = source === "network" ? `[${model}]` : `(${source})`;
+    const fileBadge =
+      Array.isArray(files) && files.length > 0
+        ? ` [+${files.length} file(s): ${files.map((f) => f.filename).join(", ")}]`
+        : "";
     console.log(
-      `%c[AI Risk Assessment] 📤 Outbound Prompt ${label}:`,
+      `%c[AI Risk Assessment] 📤 Outbound Prompt ${label}${fileBadge}:`,
       "color: #0284c7; font-weight: bold; font-size: 13px;",
-      cleanText
+      cleanText || "(file-only prompt)"
     );
   },
 
@@ -66,7 +92,7 @@ const AIRiskLogger = {
    */
   logPromptPayload(payload) {
     if (!this.enabled) return;
-    console.log("[AI Risk Assessment] Prompt Payload:", payload);
+    console.log("[AI Risk Assessment] Prompt Payload:", this.summarizePayloadForConsole(payload));
   },
 
   /**
@@ -101,4 +127,3 @@ AIRiskLogger.init();
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { AIRiskLogger };
 }
-

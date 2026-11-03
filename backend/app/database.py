@@ -1,4 +1,4 @@
-"""SQLite persistence layer for batches and paired conversation turns."""
+"""SQLite persistence layer for batches, paired conversation turns, and uploaded files."""
 
 import json
 import sqlite3
@@ -46,6 +46,18 @@ CREATE TABLE IF NOT EXISTS chat_turns (
     analyzed_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS turn_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id INTEGER NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    encoding TEXT NOT NULL DEFAULT 'utf-8',
+    truncated INTEGER NOT NULL DEFAULT 0,
+    content TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_chat_turns_analysis_status
     ON chat_turns(analysis_status);
 
@@ -55,6 +67,9 @@ CREATE INDEX IF NOT EXISTS idx_chat_turns_user_host
 CREATE INDEX IF NOT EXISTS idx_chat_turns_open_prompt
     ON chat_turns(hostname, username, platform)
     WHERE prompt_text IS NOT NULL AND response_text IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_turn_files_turn_id
+    ON turn_files(turn_id);
 """
 
 
@@ -76,6 +91,20 @@ def init_db(db_path: Optional[Path] = None) -> None:
     with get_connection(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
+
+
+def row_to_turn_file_dict(row: sqlite3.Row, *, include_content: bool = True) -> dict:
+    return {
+        "id": row["id"],
+        "turnId": row["turn_id"],
+        "filename": row["filename"],
+        "mimeType": row["mime_type"],
+        "sizeBytes": int(row["size_bytes"] or 0),
+        "encoding": row["encoding"],
+        "truncated": bool(row["truncated"]),
+        "content": row["content"] if include_content else None,
+        "createdAt": row["created_at"],
+    }
 
 
 def row_to_turn_dict(row: sqlite3.Row) -> dict:
@@ -103,6 +132,7 @@ def row_to_turn_dict(row: sqlite3.Row) -> dict:
         "responseText": row["response_text"],
         "responseTimestamp": row["response_timestamp"],
         "responseSource": row["response_source"],
+        "files": [],
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
         "analysisStatus": row["analysis_status"],
@@ -112,6 +142,44 @@ def row_to_turn_dict(row: sqlite3.Row) -> dict:
         "riskReasoning": row["risk_reasoning"],
         "analyzedAt": row["analyzed_at"],
     }
+
+
+def _attach_files_to_turns(
+    conn: sqlite3.Connection,
+    turns: list[dict],
+    *,
+    include_file_content: bool = True,
+) -> None:
+    if not turns:
+        return
+
+    turn_ids = [int(t["id"]) for t in turns]
+    placeholders = ",".join("?" for _ in turn_ids)
+    columns = (
+        "id, turn_id, filename, mime_type, size_bytes, encoding, truncated, content, created_at"
+        if include_file_content
+        else "id, turn_id, filename, mime_type, size_bytes, encoding, truncated, created_at"
+    )
+
+    file_rows = conn.execute(
+        f"""
+        SELECT {columns}
+        FROM turn_files
+        WHERE turn_id IN ({placeholders})
+        ORDER BY id ASC
+        """,
+        turn_ids,
+    ).fetchall()
+
+    files_by_turn: dict[int, list[dict]] = {}
+    for row in file_rows:
+        tid = int(row["turn_id"])
+        files_by_turn.setdefault(tid, []).append(
+            row_to_turn_file_dict(row, include_content=include_file_content)
+        )
+
+    for turn in turns:
+        turn["files"] = files_by_turn.get(int(turn["id"]), [])
 
 
 def row_to_batch_dict(row: sqlite3.Row) -> dict:
@@ -136,6 +204,7 @@ def list_turns(
     analysis_status: Optional[str] = None,
     risk_level: Optional[str] = None,
     paired_only: bool = False,
+    include_file_content: bool = True,
     limit: int = 50,
     offset: int = 0,
     db_path: Optional[Path] = None,
@@ -178,15 +247,27 @@ def list_turns(
             [*params, limit, offset],
         ).fetchall()
 
-    return int(total), [row_to_turn_dict(r) for r in rows]
+        turns = [row_to_turn_dict(r) for r in rows]
+        _attach_files_to_turns(conn, turns, include_file_content=include_file_content)
+
+    return int(total), turns
 
 
-def get_turn_by_id(turn_id: int, db_path: Optional[Path] = None) -> Optional[dict]:
+def get_turn_by_id(
+    turn_id: int,
+    *,
+    include_file_content: bool = True,
+    db_path: Optional[Path] = None,
+) -> Optional[dict]:
     with get_connection(db_path) as conn:
         row = conn.execute(
             "SELECT * FROM chat_turns WHERE id = ?", (turn_id,)
         ).fetchone()
-    return row_to_turn_dict(row) if row else None
+        if not row:
+            return None
+        turn = row_to_turn_dict(row)
+        _attach_files_to_turns(conn, [turn], include_file_content=include_file_content)
+    return turn
 
 
 def list_batches(
@@ -229,6 +310,10 @@ def get_stats(db_path: Optional[Path] = None) -> dict:
             """
         ).fetchone()
 
+        file_meta = conn.execute(
+            "SELECT COUNT(*) AS total_files FROM turn_files"
+        ).fetchone()
+
         status_rows = conn.execute(
             "SELECT analysis_status, COUNT(*) AS cnt FROM chat_turns GROUP BY analysis_status"
         ).fetchall()
@@ -247,6 +332,7 @@ def get_stats(db_path: Optional[Path] = None) -> dict:
         "unansweredPrompts": int(totals["unanswered_prompts"] or 0),
         "orphanResponses": int(totals["orphan_responses"] or 0),
         "totalBatches": int(batch_meta["total_batches"] or 0),
+        "totalFilesUploaded": int(file_meta["total_files"] or 0),
         "lastSyncAt": batch_meta["last_sync_at"],
         "uniqueUsers": int(totals["unique_users"] or 0),
         "uniqueMachines": int(totals["unique_machines"] or 0),
@@ -254,4 +340,3 @@ def get_stats(db_path: Optional[Path] = None) -> dict:
         "byRiskLevel": {r["lvl"]: int(r["cnt"]) for r in risk_rows},
         "byPlatform": {r["platform"]: int(r["cnt"]) for r in platform_rows},
     }
-

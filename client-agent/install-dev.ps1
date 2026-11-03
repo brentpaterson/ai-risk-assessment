@@ -72,7 +72,7 @@ $resolvedBackendUrl = if ($BackendUrl) { $BackendUrl.Trim() } else { "http://loc
 if (-not (Test-Path $configPath)) {
     $configObj = [ordered]@{
         backendUrl     = $resolvedBackendUrl
-        timeoutSeconds = 15
+        timeoutSeconds = 30
     }
     [System.IO.File]::WriteAllText($configPath, ($configObj | ConvertTo-Json -Depth 4), $utf8NoBom)
 } elseif ($BackendUrl) {

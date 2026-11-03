@@ -7,7 +7,7 @@ namespace AIRiskAssessment
 {
     internal static class NativeLogWriter
     {
-        private const int MaxMessageBytes = 16 * 1024 * 1024; // 16 MB safety cap
+        private const int MaxMessageBytes = 32 * 1024 * 1024; // 32 MB safety cap
         private const string MutexName = @"Local\AIRiskAssessmentLogMutex";
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
 
