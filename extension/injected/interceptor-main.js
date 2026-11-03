@@ -7,11 +7,14 @@
   if (window.__AI_RISK_INTERCEPTOR_INSTALLED__) return;
   window.__AI_RISK_INTERCEPTOR_INSTALLED__ = true;
 
-  // Shared state between file, fetch, and WebSocket interceptors in the Main World
+  // Shared state between file, fetch, response-file, and WebSocket interceptors in the Main World
   const interceptorState = {
     activeNetworkPrompt: "",
     activeNetworkModel: "",
     activeConversationId: "",
+    hasActiveNetworkTurn: false,
+    nativeFetch: typeof window.fetch === "function" ? window.fetch.bind(window) : null,
+    lastAuthHeaders: {},
     loggingEnabled: false,
     complexLoggingEnabled: false,
 
@@ -37,9 +40,11 @@
     AIRiskWebSocketInterceptor.install(interceptorState);
   }
 
-  // Listen for logging state from the isolated content script
-  window.addEventListener("message", (event) => {
-    if (event.source === window && event.data?.type === "AI_RISK_LOGGING_STATE") {
+  // Listen for logging state & DOM fallback file-resolution requests from the isolated content script
+  window.addEventListener("message", async (event) => {
+    if (event.source !== window || !event.data?.type) return;
+
+    if (event.data.type === "AI_RISK_LOGGING_STATE") {
       interceptorState.loggingEnabled = event.data.enabled === true;
       interceptorState.complexLoggingEnabled = event.data.complexEnabled === true;
       if (interceptorState.loggingEnabled) {
@@ -48,6 +53,25 @@
           "color: #059669; font-weight: bold;"
         );
       }
+      return;
+    }
+
+    if (event.data.type === "AI_RISK_RESOLVE_DOM_RESPONSE_FILES") {
+      const requestId = event.data.requestId || "";
+      let files = [];
+      try {
+        if (typeof AIRiskResponseFileResolver !== "undefined") {
+          files = await AIRiskResponseFileResolver.resolveFromDOM(interceptorState);
+        }
+      } catch {}
+      window.postMessage(
+        {
+          type: "AI_RISK_DOM_RESPONSE_FILES_RESULT",
+          requestId,
+          files
+        },
+        "*"
+      );
     }
   });
 })();

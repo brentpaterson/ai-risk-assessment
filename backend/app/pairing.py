@@ -1,13 +1,14 @@
 """Automatic prompt-response pairing and transactional batch ingestion."""
 
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from .config import CROSS_BATCH_PAIR_WINDOW_SECONDS
 from .database import get_connection
 from .risk_analyzer import enqueue_turns_for_analysis
-from .schemas import BatchUploadIn, LogEntryIn
+from .schemas import AttachedFileIn, BatchUploadIn, LogEntryIn
 
 
 def parse_iso_timestamp(ts: Optional[str]) -> Optional[float]:
@@ -49,11 +50,44 @@ def is_within_pair_window(prompt_ts: Optional[str], response_ts: Optional[str]) 
     return -5.0 <= delta <= float(CROSS_BATCH_PAIR_WINDOW_SECONDS)
 
 
+def _insert_turn_files(
+    conn: sqlite3.Connection,
+    turn_id: int,
+    files: list[AttachedFileIn],
+    direction: Literal["prompt", "response"],
+    created_at: str,
+) -> int:
+    default_name = "unnamed_upload" if direction == "prompt" else "generated_file"
+    inserted = 0
+    for f in files:
+        conn.execute(
+            """
+            INSERT INTO turn_files (
+                turn_id, direction, filename, mime_type, size_bytes,
+                encoding, truncated, content, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                turn_id,
+                direction,
+                f.filename or default_name,
+                f.mimeType or "application/octet-stream",
+                int(f.sizeBytes or 0),
+                f.encoding or "utf-8",
+                1 if f.truncated else 0,
+                f.content or "",
+                created_at,
+            ),
+        )
+        inserted += 1
+    return inserted
+
+
 def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict:
     """
     Persists a 6am/6pm client batch in a single transaction, automatically pairing
-    each outbound prompt (and any uploaded files) with its corresponding inbound
-    response (including turns that straddle a 6am/6pm upload boundary).
+    each outbound prompt (and prompt files) with its corresponding inbound response
+    (and generated response files), including turns across 6am/6pm upload boundaries.
     """
     now_iso = datetime.now(timezone.utc).isoformat()
     ordered_entries = sort_entries_chronologically(payload.entries)
@@ -63,7 +97,8 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
     open_turn_by_platform: dict[str, dict] = {}
     affected_turn_ids: list[int] = []
     turns_updated = 0
-    files_saved = 0
+    prompt_files_saved = 0
+    response_files_saved = 0
 
     with get_connection(db_path) as conn:
         cursor = conn.execute(
@@ -97,7 +132,8 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
                     "response_text": None,
                     "response_timestamp": None,
                     "response_source": None,
-                    "files": list(entry.files),
+                    "prompt_files": list(entry.files),
+                    "response_files": [],
                 }
                 new_turns.append(turn)
                 open_turn_by_platform[platform_key] = turn
@@ -112,6 +148,7 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
                     open_turn["response_timestamp"] = entry.timestamp
                     open_turn["response_source"] = entry.source or "network"
                     open_turn["model"] = resolve_model(entry.model, open_turn["model"])
+                    open_turn["response_files"] = list(entry.files)
                     open_turn_by_platform.pop(platform_key, None)
                     continue
 
@@ -134,6 +171,7 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
                 if prev_open_row is not None and is_within_pair_window(
                     prev_open_row["prompt_timestamp"], entry.timestamp
                 ):
+                    prev_turn_id = int(prev_open_row["id"])
                     merged_model = resolve_model(entry.model, prev_open_row["model"])
                     conn.execute(
                         """
@@ -152,11 +190,19 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
                             entry.source or "network",
                             merged_model,
                             now_iso,
-                            prev_open_row["id"],
+                            prev_turn_id,
                         ),
                     )
+                    if entry.files:
+                        response_files_saved += _insert_turn_files(
+                            conn,
+                            prev_turn_id,
+                            list(entry.files),
+                            "response",
+                            entry.timestamp or now_iso,
+                        )
                     turns_updated += 1
-                    affected_turn_ids.append(int(prev_open_row["id"]))
+                    affected_turn_ids.append(prev_turn_id)
                 else:
                     # Standalone response (e.g., user clicked Regenerate without typing a new prompt)
                     new_turns.append(
@@ -169,7 +215,8 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
                             "response_text": entry.text,
                             "response_timestamp": entry.timestamp,
                             "response_source": entry.source or "network",
-                            "files": [],
+                            "prompt_files": [],
+                            "response_files": list(entry.files),
                         }
                     )
 
@@ -204,26 +251,23 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
             turn_id = int(turn_cursor.lastrowid)
             affected_turn_ids.append(turn_id)
 
-            for uploaded_file in turn.get("files", []):
-                conn.execute(
-                    """
-                    INSERT INTO turn_files (
-                        turn_id, filename, mime_type, size_bytes,
-                        encoding, truncated, content, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        turn_id,
-                        uploaded_file.filename or "unnamed_upload",
-                        uploaded_file.mimeType or "application/octet-stream",
-                        int(uploaded_file.sizeBytes or 0),
-                        uploaded_file.encoding or "utf-8",
-                        1 if uploaded_file.truncated else 0,
-                        uploaded_file.content or "",
-                        turn["prompt_timestamp"] or now_iso,
-                    ),
+            if turn.get("prompt_files"):
+                prompt_files_saved += _insert_turn_files(
+                    conn,
+                    turn_id,
+                    turn["prompt_files"],
+                    "prompt",
+                    turn["prompt_timestamp"] or now_iso,
                 )
-                files_saved += 1
+
+            if turn.get("response_files"):
+                response_files_saved += _insert_turn_files(
+                    conn,
+                    turn_id,
+                    turn["response_files"],
+                    "response",
+                    turn["response_timestamp"] or now_iso,
+                )
 
         conn.execute(
             """
@@ -244,5 +288,7 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
         "receivedEntries": len(ordered_entries),
         "turnsCreated": len(new_turns),
         "turnsPairedFromPreviousBatch": turns_updated,
-        "filesSaved": files_saved,
+        "filesSaved": prompt_files_saved + response_files_saved,
+        "promptFilesSaved": prompt_files_saved,
+        "responseFilesSaved": response_files_saved,
     }

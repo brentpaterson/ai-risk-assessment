@@ -1,4 +1,4 @@
-"""SQLite persistence layer for batches, paired conversation turns, and uploaded files."""
+"""SQLite persistence layer for batches, paired conversation turns, and turn files."""
 
 import json
 import sqlite3
@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS chat_turns (
 CREATE TABLE IF NOT EXISTS turn_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     turn_id INTEGER NOT NULL REFERENCES chat_turns(id) ON DELETE CASCADE,
+    direction TEXT NOT NULL DEFAULT 'prompt',
     filename TEXT NOT NULL,
     mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
     size_bytes INTEGER NOT NULL DEFAULT 0,
@@ -90,13 +91,30 @@ def get_connection(db_path: Optional[Path] = None) -> Iterator[sqlite3.Connectio
 def init_db(db_path: Optional[Path] = None) -> None:
     with get_connection(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+
+        # Ensure existing databases created before 'direction' was added migrate seamlessly
+        cols = [
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(turn_files)").fetchall()
+        ]
+        if "direction" not in cols:
+            conn.execute(
+                "ALTER TABLE turn_files ADD COLUMN direction TEXT NOT NULL DEFAULT 'prompt'"
+            )
+
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_turn_files_turn_direction ON turn_files(turn_id, direction)"
+        )
         conn.commit()
 
 
 def row_to_turn_file_dict(row: sqlite3.Row, *, include_content: bool = True) -> dict:
+    raw_dir = row["direction"]
+    direction = raw_dir if raw_dir in ("prompt", "response") else "prompt"
     return {
         "id": row["id"],
         "turnId": row["turn_id"],
+        "direction": direction,
         "filename": row["filename"],
         "mimeType": row["mime_type"],
         "sizeBytes": int(row["size_bytes"] or 0),
@@ -156,9 +174,9 @@ def _attach_files_to_turns(
     turn_ids = [int(t["id"]) for t in turns]
     placeholders = ",".join("?" for _ in turn_ids)
     columns = (
-        "id, turn_id, filename, mime_type, size_bytes, encoding, truncated, content, created_at"
+        "id, turn_id, direction, filename, mime_type, size_bytes, encoding, truncated, content, created_at"
         if include_file_content
-        else "id, turn_id, filename, mime_type, size_bytes, encoding, truncated, created_at"
+        else "id, turn_id, direction, filename, mime_type, size_bytes, encoding, truncated, created_at"
     )
 
     file_rows = conn.execute(
@@ -311,7 +329,13 @@ def get_stats(db_path: Optional[Path] = None) -> dict:
         ).fetchone()
 
         file_meta = conn.execute(
-            "SELECT COUNT(*) AS total_files FROM turn_files"
+            """
+            SELECT
+                COUNT(*) AS total_files,
+                SUM(CASE WHEN direction = 'prompt' THEN 1 ELSE 0 END) AS prompt_files,
+                SUM(CASE WHEN direction = 'response' THEN 1 ELSE 0 END) AS response_files
+            FROM turn_files
+            """
         ).fetchone()
 
         status_rows = conn.execute(
@@ -326,13 +350,19 @@ def get_stats(db_path: Optional[Path] = None) -> dict:
             "SELECT platform, COUNT(*) AS cnt FROM chat_turns GROUP BY platform"
         ).fetchall()
 
+    prompt_files = int(file_meta["prompt_files"] or 0)
+    response_files = int(file_meta["response_files"] or 0)
+
     return {
         "totalTurns": int(totals["total_turns"] or 0),
         "pairedTurns": int(totals["paired_turns"] or 0),
         "unansweredPrompts": int(totals["unanswered_prompts"] or 0),
         "orphanResponses": int(totals["orphan_responses"] or 0),
         "totalBatches": int(batch_meta["total_batches"] or 0),
-        "totalFilesUploaded": int(file_meta["total_files"] or 0),
+        "totalFiles": int(file_meta["total_files"] or 0),
+        "promptFiles": prompt_files,
+        "responseFiles": response_files,
+        "totalFilesUploaded": prompt_files,
         "lastSyncAt": batch_meta["last_sync_at"],
         "uniqueUsers": int(totals["unique_users"] or 0),
         "uniqueMachines": int(totals["unique_machines"] or 0),

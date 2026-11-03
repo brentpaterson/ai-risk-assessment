@@ -4,15 +4,19 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 
-class UploadedFileIn(BaseModel):
-    """Single file attached to a user prompt captured by the Chrome extension."""
+class AttachedFileIn(BaseModel):
+    """Single file attached to a user prompt or generated in an AI response."""
 
-    filename: str = "unnamed_upload"
+    filename: str = "unnamed_file"
     mimeType: str = "application/octet-stream"
     sizeBytes: int = Field(default=0, ge=0)
     encoding: str = "utf-8"
     truncated: bool = False
     content: str = ""
+
+
+# Alias preserved for backwards compatibility
+UploadedFileIn = AttachedFileIn
 
 
 class LogEntryIn(BaseModel):
@@ -24,7 +28,7 @@ class LogEntryIn(BaseModel):
     model: str = "auto"
     source: str = "network"
     text: str = ""
-    files: list[UploadedFileIn] = Field(default_factory=list)
+    files: list[AttachedFileIn] = Field(default_factory=list)
 
 
 class BatchUploadIn(BaseModel):
@@ -45,11 +49,14 @@ class BatchUploadOut(BaseModel):
     turnsCreated: int
     turnsPairedFromPreviousBatch: int
     filesSaved: int = 0
+    promptFilesSaved: int = 0
+    responseFilesSaved: int = 0
 
 
 class TurnFileOut(BaseModel):
     id: int
     turnId: int
+    direction: Literal["prompt", "response"] = "prompt"
     filename: str
     mimeType: str
     sizeBytes: int

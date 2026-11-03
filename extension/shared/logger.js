@@ -76,14 +76,18 @@ const AIRiskLogger = {
   /**
    * Styled badge for inbound AI assistant response logging.
    */
-  logInboundResponse(responseText, platform = "AI", model = "auto") {
+  logInboundResponse(responseText, platform = "AI", model = "auto", files = []) {
     if (!this.enabled) return;
-    const cleanText = this.sanitize(responseText);
+    const cleanText = this.sanitize(responseText || "");
     const label = model && model !== "auto" ? `[${model}]` : `on ${platform}`;
+    const fileBadge =
+      Array.isArray(files) && files.length > 0
+        ? ` [+${files.length} file(s): ${files.map((f) => f.filename).join(", ")}]`
+        : "";
     console.log(
-      `%c[AI Risk Assessment] 📥 Inbound Response ${label}:`,
+      `%c[AI Risk Assessment] 📥 Inbound Response ${label}${fileBadge}:`,
       "color: #059669; font-weight: bold; font-size: 13px;",
-      cleanText
+      cleanText || "(file-only response)"
     );
   },
 
@@ -100,7 +104,10 @@ const AIRiskLogger = {
    */
   logSessionPayload(payload) {
     if (!this.enabled) return;
-    console.log("[AI Risk Assessment] Complete Chat Session Payload:", payload);
+    console.log(
+      "[AI Risk Assessment] Complete Chat Session Payload:",
+      this.summarizePayloadForConsole(payload)
+    );
   },
 
   /**

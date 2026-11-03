@@ -1,6 +1,7 @@
 /**
  * AI Risk Assessment - Stream & SSE Monitor (Main World)
- * Consumes ReadableStream responses, parses SSE data lines, tracks stream handoffs, and dispatches responses.
+ * Consumes ReadableStream responses, parses SSE data lines, collects generated file attachments,
+ * tracks stream handoffs, and dispatches complete responses.
  */
 
 const AIRiskStreamMonitor = {
@@ -15,6 +16,10 @@ const AIRiskStreamMonitor = {
     let detectedModel = modelName || "";
     let detectedId = conversationId || "";
     let isStreamDone = false;
+    const fileCollector =
+      typeof AIRiskResponseFileResolver !== "undefined"
+        ? AIRiskResponseFileResolver.createCollector()
+        : null;
 
     const getFullResponse = () => {
       if (partsMap.size > 0) {
@@ -27,28 +32,50 @@ const AIRiskStreamMonitor = {
       return directAccumulated.trim();
     };
 
-    const dispatchResponse = () => {
+    const dispatchResponse = async () => {
       const finalCleanText = getFullResponse();
-      state?.logComplex?.("Stream", "🏁 dispatchResponse attempt. Text length:", finalCleanText.length);
-      if (finalCleanText && finalCleanText.length > 0) {
-        window.postMessage(
-          {
-            type: "AI_RISK_NETWORK_RESPONSE",
-            payload: {
-              platform: "ChatGPT",
-              domain: window.location.hostname,
-              prompt: promptText || (typeof activePromptGetter === "function" ? activePromptGetter() : ""),
-              response: finalCleanText,
-              model: detectedModel || "auto",
-              conversationId: detectedId,
-              timestamp: new Date().toISOString(),
-              url: window.location.href,
-              source: "network"
-            }
-          },
-          "*"
-        );
+      if (fileCollector && finalCleanText) {
+        AIRiskResponseFileResolver.collectFromMarkdown(finalCleanText, fileCollector);
       }
+
+      const hasCandidateFiles = Boolean(fileCollector && fileCollector.items.length > 0);
+      state?.logComplex?.("Stream", "🏁 dispatchResponse attempt. Text length:", finalCleanText.length);
+
+      if ((!finalCleanText || finalCleanText.length === 0) && !hasCandidateFiles) {
+        return;
+      }
+
+      // Notify Content Script immediately so DOM fallback monitor does not race while files download
+      window.postMessage({ type: "AI_RISK_NETWORK_RESPONSE_PENDING" }, "*");
+
+      const resolvedConvId = detectedId || state?.activeConversationId || "";
+      const responseFiles =
+        fileCollector && typeof AIRiskResponseFileResolver !== "undefined"
+          ? await AIRiskResponseFileResolver.resolveAll(fileCollector, resolvedConvId, state)
+          : [];
+
+      if (state) {
+        state.hasActiveNetworkTurn = false;
+      }
+
+      window.postMessage(
+        {
+          type: "AI_RISK_NETWORK_RESPONSE",
+          payload: {
+            platform: "ChatGPT",
+            domain: window.location.hostname,
+            prompt: promptText || (typeof activePromptGetter === "function" ? activePromptGetter() : ""),
+            response: finalCleanText,
+            files: responseFiles,
+            model: detectedModel || "auto",
+            conversationId: resolvedConvId,
+            timestamp: new Date().toISOString(),
+            url: window.location.href,
+            source: "network"
+          }
+        },
+        "*"
+      );
     };
 
     // 1. If response is standard JSON (not a stream)
@@ -56,10 +83,13 @@ const AIRiskStreamMonitor = {
     if (contentType.includes("application/json")) {
       try {
         const json = await responseClone.json();
+        if (fileCollector) {
+          AIRiskResponseFileResolver.collectFromPayload(json, fileCollector);
+        }
         const extracted = AIRiskResponseExtractor.extract(json);
-        if (extracted) {
-          directAccumulated = extracted;
-          dispatchResponse();
+        if (extracted || (fileCollector && fileCollector.items.length > 0)) {
+          directAccumulated = extracted || "";
+          await dispatchResponse();
         }
       } catch {}
       return;
@@ -103,6 +133,10 @@ const AIRiskStreamMonitor = {
 
             try {
               const parsed = JSON.parse(rawPayload);
+
+              if (fileCollector) {
+                AIRiskResponseFileResolver.collectFromPayload(parsed, fileCollector);
+              }
 
               const appendToPart = (index, text) => {
                 if (!text || typeof text !== "string") return;
@@ -197,6 +231,9 @@ const AIRiskStreamMonitor = {
               // 7. Extract conversation ID
               if (parsed.conversation_id || parsed.v?.conversation_id) {
                 detectedId = parsed.conversation_id || parsed.v?.conversation_id;
+                if (state && detectedId) {
+                  state.activeConversationId = detectedId;
+                }
               }
 
               // 8. Stream Handoff Event (e.g. Pro reasoning models)
@@ -226,11 +263,10 @@ const AIRiskStreamMonitor = {
           }
         }
 
-        dispatchResponse();
+        await dispatchResponse();
       } catch (err) {
-        dispatchResponse();
+        await dispatchResponse();
       }
     }
   }
 };
-

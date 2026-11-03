@@ -55,14 +55,33 @@
     // Track dispatched prompts to ensure exactly one authoritative response per turn
     let lastDispatchedPrompt = null;
     let lastDispatchedSource = "";
+    let networkResponsePending = false;
 
     // Handler for finalized response (from either DOM observer or Network stream)
-    function handleResponseFinalized(promptPayload, responseText, platAdapter, source = "dom") {
+    async function handleResponseFinalized(
+      promptPayload,
+      responseText,
+      platAdapter,
+      source = "dom",
+      responseFiles = []
+    ) {
       const promptText = promptPayload.prompt || "";
 
-      // If Network already dispatched the authoritative response for this prompt, ignore secondary DOM finalize
-      if (lastDispatchedPrompt === promptText && lastDispatchedSource === "network" && source === "dom") {
+      // If Network is pending file downloads or already dispatched this prompt's response, ignore DOM fallback
+      if (source === "dom" && (networkResponsePending || (lastDispatchedPrompt === promptText && lastDispatchedSource === "network"))) {
         return;
+      }
+
+      let resolvedFiles = Array.isArray(responseFiles) ? responseFiles : [];
+      if (source === "dom" && resolvedFiles.length === 0 && typeof AIRiskNetworkBridge !== "undefined") {
+        resolvedFiles = await AIRiskNetworkBridge.requestDOMResponseFiles();
+        if (networkResponsePending || (lastDispatchedPrompt === promptText && lastDispatchedSource === "network")) {
+          return;
+        }
+      }
+
+      if (source === "network") {
+        networkResponsePending = false;
       }
 
       lastDispatchedPrompt = promptText;
@@ -73,14 +92,20 @@
         platform: promptPayload.platform || platAdapter?.name || "AI",
         domain: promptPayload.domain || window.location.hostname,
         prompt: promptText,
-        response: responseText,
+        response: responseText || "",
+        files: resolvedFiles,
         model: promptPayload.model || "auto",
         source: source,
         timestamp: new Date().toISOString(),
         url: promptPayload.url || window.location.href
       };
 
-      AIRiskLogger.logInboundResponse(payload.response, payload.platform, payload.model);
+      AIRiskLogger.logInboundResponse(
+        payload.response,
+        payload.platform,
+        payload.model,
+        payload.files
+      );
       AIRiskLogger.logSessionPayload(payload);
 
       safeSendMessage({
@@ -132,13 +157,14 @@
 
       // Start standby DOM response monitor
       AIRiskDOMResponseMonitor.start(payload, platAdapter, (p, text, ad) => {
-        handleResponseFinalized(p, text, ad, "dom");
+        handleResponseFinalized(p, text, ad, "dom", []);
       });
     }
 
     // Attach Network Bridge (Main World -> Isolated World)
     AIRiskNetworkBridge.attach(adapter, {
       onNetworkPrompt(payload) {
+        networkResponsePending = false;
         AIRiskLogger.logOutboundPrompt(
           payload.prompt,
           payload.model || "auto",
@@ -154,19 +180,30 @@
 
         if (adapter) {
           AIRiskDOMResponseMonitor.start(payload, adapter, (p, text, ad) => {
-            handleResponseFinalized(p, text, ad, "dom");
+            handleResponseFinalized(p, text, ad, "dom", []);
           });
         }
       },
       onStreamHandoff(payload) {
+        networkResponsePending = false;
         if (adapter) {
           AIRiskDOMResponseMonitor.start(payload, adapter, (p, text, ad) => {
-            handleResponseFinalized(p, text, ad, "dom");
+            handleResponseFinalized(p, text, ad, "dom", []);
           });
         }
       },
+      onNetworkResponsePending() {
+        networkResponsePending = true;
+        AIRiskDOMResponseMonitor.cleanup();
+      },
       onNetworkResponse(payload) {
-        handleResponseFinalized(payload, payload.response, adapter, "network");
+        handleResponseFinalized(
+          payload,
+          payload.response,
+          adapter,
+          "network",
+          payload.files
+        );
       }
     });
 

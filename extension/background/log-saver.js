@@ -2,7 +2,7 @@
  * AI Risk Assessment - Log Saver (Background Worker)
  *
  * Selects the authoritative prompt/response per turn (Network Intercept over DOM)
- * and forwards each entry (including any uploaded files) via Chrome Native Messaging
+ * and forwards each entry (including any prompt or response files) via Chrome Native Messaging
  * ("com.airisk.logger") to be silently appended to a single local JSONL log file.
  */
 
@@ -18,23 +18,31 @@ const AIRiskLogSaver = {
 
   pendingDomResponse: null,
   domResponseTimer: null,
-  lastSavedResponseText: "",
+  lastSavedResponseKey: "",
   lastSavedResponseTime: 0,
   lastSavedResponseSource: "",
 
   /**
-   * Computes a deduplication signature combining prompt text and attached file descriptors.
+   * Computes a deduplication signature combining text and attached file descriptors.
    */
-  computePromptKey(payload) {
-    const textPart = payload?.prompt || "";
-    const filesPart = Array.isArray(payload?.files)
-      ? payload.files.map((f) => `${f.filename || ""}:${f.sizeBytes || 0}`).join("|")
+  computeEntryKey(textValue, files) {
+    const textPart = textValue || "";
+    const filesPart = Array.isArray(files)
+      ? files.map((f) => `${f.filename || ""}:${f.sizeBytes || 0}`).join("|")
       : "";
     return `${textPart}::${filesPart}`;
   },
 
+  computePromptKey(payload) {
+    return this.computeEntryKey(payload?.prompt, payload?.files);
+  },
+
+  computeResponseKey(payload) {
+    return this.computeEntryKey(payload?.response, payload?.files);
+  },
+
   /**
-   * Builds a clean log record containing the prompt (plus any uploaded files) or response.
+   * Builds a clean log record containing the prompt or response (plus any attached files).
    */
   buildEntry(type, payload, resolvedSource) {
     const entry = {
@@ -46,9 +54,9 @@ const AIRiskLogSaver = {
       text: type === "prompt" ? (payload.prompt || "") : (payload.response || "")
     };
 
-    if (type === "prompt" && Array.isArray(payload.files) && payload.files.length > 0) {
+    if (Array.isArray(payload.files) && payload.files.length > 0) {
       entry.files = payload.files.map((f) => ({
-        filename: String(f.filename || "unnamed_upload"),
+        filename: String(f.filename || (type === "prompt" ? "unnamed_upload" : "generated_file")),
         mimeType: String(f.mimeType || "application/octet-stream"),
         sizeBytes: typeof f.sizeBytes === "number" ? f.sizeBytes : 0,
         encoding: String(f.encoding || "utf-8"),
@@ -159,13 +167,16 @@ const AIRiskLogSaver = {
   },
 
   /**
-   * Handles an inbound response event.
+   * Handles an inbound response event (including generated file attachments).
    * Deduplication: Only saves Network Intercept if it exists; saves DOM only if Intercept does not exist.
    */
   handleResponse(payload) {
-    if (!payload?.response) return;
+    const hasFiles = Array.isArray(payload?.files) && payload.files.length > 0;
+    if (!payload?.response && !hasFiles) return;
+
     const now = Date.now();
     const isNetwork = payload.source === "network";
+    const responseKey = this.computeResponseKey(payload);
 
     if (isNetwork) {
       if (this.domResponseTimer) {
@@ -175,14 +186,14 @@ const AIRiskLogSaver = {
       }
 
       if (
-        this.lastSavedResponseText === payload.response &&
+        this.lastSavedResponseKey === responseKey &&
         this.lastSavedResponseSource === "network" &&
         now - this.lastSavedResponseTime < 3000
       ) {
         return;
       }
 
-      this.lastSavedResponseText = payload.response;
+      this.lastSavedResponseKey = responseKey;
       this.lastSavedResponseTime = now;
       this.lastSavedResponseSource = "network";
 
@@ -190,7 +201,7 @@ const AIRiskLogSaver = {
     } else {
       if (
         this.lastSavedResponseSource === "network" &&
-        now - this.lastSavedResponseTime < 6000
+        now - this.lastSavedResponseTime < 8000
       ) {
         return;
       }
@@ -204,13 +215,13 @@ const AIRiskLogSaver = {
           this.pendingDomResponse = null;
           this.domResponseTimer = null;
 
-          this.lastSavedResponseText = domPayload.response;
+          this.lastSavedResponseKey = this.computeResponseKey(domPayload);
           this.lastSavedResponseTime = Date.now();
           this.lastSavedResponseSource = "dom";
 
           this.commitEntry("response", domPayload, "dom");
         }
-      }, 1200);
+      }, 1500);
     }
   }
 };

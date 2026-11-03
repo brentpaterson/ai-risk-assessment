@@ -1,6 +1,7 @@
 /**
  * AI Risk Assessment - WebSocket Interceptor (Main World)
- * Hooks window.WebSocket for live conduit / handoff streams, decodes base64 conduit bodies and extracts responses.
+ * Hooks window.WebSocket for live conduit / handoff streams, decodes base64 conduit bodies,
+ * collects generated response file attachments, and dispatches complete responses.
  */
 
 const AIRiskWebSocketInterceptor = {
@@ -20,6 +21,10 @@ const AIRiskWebSocketInterceptor = {
       let activeTurnTopic = "";
       let currentPartIndex = 0;
       let isDispatched = false;
+      let fileCollector =
+        typeof AIRiskResponseFileResolver !== "undefined"
+          ? AIRiskResponseFileResolver.createCollector()
+          : null;
 
       const getFullTurnText = () => {
         if (turnPartsMap.size > 0) {
@@ -32,22 +37,41 @@ const AIRiskWebSocketInterceptor = {
         return "";
       };
 
-      const dispatchTurnResponse = (reason) => {
+      const dispatchTurnResponse = async (reason) => {
         if (isDispatched) return;
         const finalText = getFullTurnText();
-        if (finalText && finalText.length > 0 && state.activeNetworkPrompt) {
+        if (fileCollector && finalText) {
+          AIRiskResponseFileResolver.collectFromMarkdown(finalText, fileCollector);
+        }
+
+        const hasCandidateFiles = Boolean(fileCollector && fileCollector.items.length > 0);
+        const hasTurnOwner = Boolean(state.activeNetworkPrompt || state.hasActiveNetworkTurn);
+
+        if (((finalText && finalText.length > 0) || hasCandidateFiles) && hasTurnOwner) {
           isDispatched = true;
           state.logComplex?.("WebSocket", `🏁 Dispatching WS Turn (${reason}). Length: ${finalText.length}`);
+
+          window.postMessage({ type: "AI_RISK_NETWORK_RESPONSE_PENDING" }, "*");
+
+          const resolvedConvId = state.activeConversationId || fileCollector?.conversationId || "";
+          const responseFiles =
+            fileCollector && typeof AIRiskResponseFileResolver !== "undefined"
+              ? await AIRiskResponseFileResolver.resolveAll(fileCollector, resolvedConvId, state)
+              : [];
+
+          state.hasActiveNetworkTurn = false;
+
           window.postMessage(
             {
               type: "AI_RISK_NETWORK_RESPONSE",
               payload: {
                 platform: "ChatGPT",
                 domain: window.location.hostname,
-                prompt: state.activeNetworkPrompt,
+                prompt: state.activeNetworkPrompt || "",
                 response: finalText,
+                files: responseFiles,
                 model: state.activeNetworkModel || "auto",
-                conversationId: state.activeConversationId || "",
+                conversationId: resolvedConvId,
                 timestamp: new Date().toISOString(),
                 url: window.location.href,
                 source: "network"
@@ -94,6 +118,13 @@ const AIRiskWebSocketInterceptor = {
           } catch {}
         }
 
+        if (fileCollector) {
+          AIRiskResponseFileResolver.collectFromPayload(payload, fileCollector);
+          if (fileCollector.conversationId && !state.activeConversationId) {
+            state.activeConversationId = fileCollector.conversationId;
+          }
+        }
+
         // Direct Message objects with content.parts
         const msg = payload.message || payload.v?.message || payload.data?.message;
         if (msg && (msg.author?.role === "assistant" || msg.role === "assistant")) {
@@ -106,12 +137,13 @@ const AIRiskWebSocketInterceptor = {
           } else if (typeof msg.content?.text === "string" && msg.content.text.length > 0) {
             turnPartsMap.set(0, msg.content.text);
           }
-          if (msg.metadata?.model_slug && !state.activeNetworkModel) {
+          if (msg.metadata?.model_slug && (!state.activeNetworkModel || state.activeNetworkModel === "auto")) {
             state.activeNetworkModel = msg.metadata.model_slug;
           }
         }
 
         // Batch Patch Array or Array operations: {"p":"","o":"patch","v":[...]} OR {"v":[...]}
+        let shouldDispatchOnFinish = false;
         if (Array.isArray(payload.v)) {
           if (payload.p?.includes("/parts") && typeof payload.v[0] === "string") {
             // Array Replacement: {"p":"/message/content/parts","v":["Part 0","Part 1"]}
@@ -125,7 +157,7 @@ const AIRiskWebSocketInterceptor = {
               if (!patch || typeof patch !== "object") continue;
               const path = patch.p || "";
               if (path.includes("/status") && patch.v === "finished_successfully") {
-                dispatchTurnResponse("status_finished");
+                shouldDispatchOnFinish = true;
               }
               if (typeof patch.v === "string" && isAssistantContentPath(path)) {
                 const match = path.match(/\/parts\/(\d+)/);
@@ -167,6 +199,13 @@ const AIRiskWebSocketInterceptor = {
             appendToPart(currentPartIndex, fallbackText);
           }
         }
+
+        if (shouldDispatchOnFinish) {
+          // Defer slightly so any sibling metadata patches in the same WS frame finish processing first
+          setTimeout(() => {
+            dispatchTurnResponse("status_finished");
+          }, 50);
+        }
       };
 
       ws.addEventListener("message", async (event) => {
@@ -203,6 +242,10 @@ const AIRiskWebSocketInterceptor = {
                 isDispatched = false;
                 turnPartsMap.clear();
                 currentPartIndex = 0;
+                fileCollector =
+                  typeof AIRiskResponseFileResolver !== "undefined"
+                    ? AIRiskResponseFileResolver.createCollector()
+                    : null;
                 state.logComplex?.("WebSocket", "🎯 Subscribed to turn topic:", activeTurnTopic);
               }
             }
@@ -217,7 +260,7 @@ const AIRiskWebSocketInterceptor = {
 
               // 2. Turn Complete Signal
               if (item.payload?.type === "conversation-turn-complete") {
-                dispatchTurnResponse("conversation-turn-complete");
+                await dispatchTurnResponse("conversation-turn-complete");
               }
 
               // 3. Standalone Message or Conduit
@@ -229,7 +272,7 @@ const AIRiskWebSocketInterceptor = {
             // Unsubscribe reply (stream finished)
             if (item.type === "reply" && item.reply?.type === "unsubscribe") {
               if (item.reply.topic_id === activeTurnTopic) {
-                dispatchTurnResponse("unsubscribe");
+                await dispatchTurnResponse("unsubscribe");
               }
             }
           }
@@ -244,4 +287,3 @@ const AIRiskWebSocketInterceptor = {
     window.WebSocket.prototype = OriginalWebSocket.prototype;
   }
 };
-

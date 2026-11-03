@@ -18,10 +18,49 @@ const AIRiskNetworkBridge = {
   },
 
   /**
+   * Requests Main World to resolve any downloadable file links on the latest assistant DOM turn
+   * (used only when network stream fell back to DOM response monitoring).
+   */
+  requestDOMResponseFiles(timeoutMs = 3000) {
+    return new Promise((resolve) => {
+      const requestId = `dom_files_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      let settled = false;
+
+      const onMessage = (event) => {
+        if (
+          event.source === window &&
+          event.data?.type === "AI_RISK_DOM_RESPONSE_FILES_RESULT" &&
+          event.data.requestId === requestId
+        ) {
+          settled = true;
+          window.removeEventListener("message", onMessage);
+          resolve(Array.isArray(event.data.files) ? event.data.files : []);
+        }
+      };
+
+      window.addEventListener("message", onMessage);
+      window.postMessage({ type: "AI_RISK_RESOLVE_DOM_RESPONSE_FILES", requestId }, "*");
+
+      setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          window.removeEventListener("message", onMessage);
+          resolve([]);
+        }
+      }, timeoutMs);
+    });
+  },
+
+  /**
    * Attaches the postMessage event listener.
    */
   attach(adapter, callbacks) {
-    const { onNetworkPrompt, onStreamHandoff, onNetworkResponse } = callbacks;
+    const {
+      onNetworkPrompt,
+      onStreamHandoff,
+      onNetworkResponsePending,
+      onNetworkResponse
+    } = callbacks;
 
     window.addEventListener("message", (event) => {
       if (event.source !== window || !event.data?.type) return;
@@ -42,6 +81,7 @@ const AIRiskNetworkBridge = {
         if (typeof onNetworkPrompt === "function") {
           onNetworkPrompt(payload);
         }
+        return;
       }
 
       // 2. Stream Handoff Event (e.g. Pro / Thinking models)
@@ -50,15 +90,24 @@ const AIRiskNetworkBridge = {
         if (typeof onStreamHandoff === "function") {
           onStreamHandoff(payload);
         }
+        return;
       }
 
-      // 3. Final Inbound Response from Network/WebSocket stream
+      // 3. Network stream finished text and is resolving any response file attachments
+      if (event.data.type === "AI_RISK_NETWORK_RESPONSE_PENDING") {
+        if (typeof onNetworkResponsePending === "function") {
+          onNetworkResponsePending();
+        }
+        return;
+      }
+
+      // 4. Final Inbound Response (+ Generated Files) from Network/WebSocket stream
       if (event.data.type === "AI_RISK_NETWORK_RESPONSE" && event.data.payload) {
-        if (event.data.payload.response && event.data.payload.response.length > 0) {
-          const payload = event.data.payload;
-          if (typeof onNetworkResponse === "function") {
-            onNetworkResponse(payload);
-          }
+        const payload = event.data.payload;
+        const hasText = Boolean(payload.response && payload.response.length > 0);
+        const hasFiles = Array.isArray(payload.files) && payload.files.length > 0;
+        if ((hasText || hasFiles) && typeof onNetworkResponse === "function") {
+          onNetworkResponse(payload);
         }
       }
     });
