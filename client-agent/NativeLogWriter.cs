@@ -16,6 +16,8 @@ namespace AIRiskAssessment
             try
             {
                 string logFilePath = ResolveLogFilePath();
+                string publicKeyPath = ResolvePublicKeyPath();
+
                 using (Stream stdin = Console.OpenStandardInput())
                 using (Stream stdout = Console.OpenStandardOutput())
                 {
@@ -43,13 +45,30 @@ namespace AIRiskAssessment
                         }
 
                         string jsonLine = Utf8NoBom.GetString(payloadBytes).Trim();
-                        if (jsonLine.Length > 0)
+                        if (jsonLine.Length == 0)
                         {
-                            // Collapse any stray raw line breaks so each entry stays strictly 1 line in JSONL
-                            jsonLine = jsonLine.Replace("\r", "").Replace("\n", "");
-                            AppendLineThreadSafe(logFilePath, jsonLine);
+                            WriteResponse(stdout, "{\"ok\":true}");
+                            continue;
                         }
 
+                        // Control command: return installer-provisioned backend public key to Chrome extension
+                        if (IsGetPublicKeyRequest(jsonLine))
+                        {
+                            string keyJson = ReadPublicKeyJson(publicKeyPath);
+                            if (keyJson != null)
+                            {
+                                WriteResponse(stdout, "{\"ok\":true,\"publicKey\":" + keyJson + "}");
+                            }
+                            else
+                            {
+                                WriteResponse(stdout, "{\"ok\":true,\"publicKey\":null}");
+                            }
+                            continue;
+                        }
+
+                        // Collapse any stray raw line breaks so each entry stays strictly 1 line in JSONL
+                        jsonLine = jsonLine.Replace("\r", "").Replace("\n", "");
+                        AppendLineThreadSafe(logFilePath, jsonLine);
                         WriteResponse(stdout, "{\"ok\":true}");
                     }
                 }
@@ -59,6 +78,34 @@ namespace AIRiskAssessment
             catch
             {
                 return 1;
+            }
+        }
+
+        private static bool IsGetPublicKeyRequest(string jsonLine)
+        {
+            return jsonLine.Length < 160 &&
+                   jsonLine.IndexOf("\"action\"", StringComparison.Ordinal) >= 0 &&
+                   jsonLine.IndexOf("\"get_public_key\"", StringComparison.Ordinal) >= 0;
+        }
+
+        private static string ReadPublicKeyJson(string publicKeyPath)
+        {
+            try
+            {
+                if (!File.Exists(publicKeyPath))
+                {
+                    return null;
+                }
+                string raw = File.ReadAllText(publicKeyPath, Utf8NoBom).Trim();
+                if (raw.Length < 2 || raw[0] != '{' || raw[raw.Length - 1] != '}')
+                {
+                    return null;
+                }
+                return raw.Replace("\r", "").Replace("\n", "");
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -72,6 +119,24 @@ namespace AIRiskAssessment
 
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             return Path.Combine(localAppData, "AIRiskAssessment", "pending_logs.jsonl");
+        }
+
+        private static string ResolvePublicKeyPath()
+        {
+            string overridePath = Environment.GetEnvironmentVariable("AIRISK_PUBLIC_KEY_PATH");
+            if (!string.IsNullOrWhiteSpace(overridePath))
+            {
+                return overridePath;
+            }
+
+            string dataDir = Environment.GetEnvironmentVariable("AIRISK_DATA_DIR");
+            if (!string.IsNullOrWhiteSpace(dataDir))
+            {
+                return Path.Combine(dataDir.Trim(), "public_key.json");
+            }
+
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(localAppData, "AIRiskAssessment", "public_key.json");
         }
 
         private static void AppendLineThreadSafe(string filePath, string jsonLine)

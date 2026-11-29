@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .config import BACKEND_ROOT, HOST, PORT
+from .crypto import ensure_keypair, get_public_key_bundle
 from .database import (
     get_pending_turn_ids,
     get_stats,
@@ -36,6 +37,7 @@ from .schemas import (
     BatchUploadOut,
     ChatTurnOut,
     LlmStatusOut,
+    PublicKeyOut,
     SyncBatchOut,
     TurnListOut,
 )
@@ -46,6 +48,7 @@ DASHBOARD_DIR = BACKEND_ROOT.parent / "dashboard"
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    ensure_keypair()
     start_analysis_worker()
     try:
         yield
@@ -55,8 +58,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="AI Risk Assessment Backend",
-    version="0.3.0",
-    description="Local-network batch ingestion, automatic prompt/response pairing, local Ollama LLM risk scoring, and risk analytics dashboard.",
+    version="0.4.0",
+    description="Local-network batch ingestion (RSA+AES encrypted), automatic prompt/response pairing, local Ollama LLM risk scoring, and risk analytics dashboard.",
     lifespan=lifespan,
 )
 
@@ -71,7 +74,13 @@ app.add_middleware(
 
 @app.get("/api/health")
 def health_check() -> dict:
-    return {"status": "ok"}
+    pub = get_public_key_bundle()
+    return {"status": "ok", "encryptionKeyId": pub["keyId"]}
+
+
+@app.get("/api/crypto/public-key", response_model=PublicKeyOut)
+def get_encryption_public_key() -> dict:
+    return get_public_key_bundle()
 
 
 @app.get("/api/llm/status", response_model=LlmStatusOut)
@@ -81,7 +90,10 @@ def get_llm_status() -> dict:
 
 @app.post("/api/logs/batch", response_model=BatchUploadOut)
 def upload_log_batch(payload: BatchUploadIn) -> dict:
-    return ingest_batch(payload)
+    try:
+        return ingest_batch(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/turns", response_model=TurnListOut)

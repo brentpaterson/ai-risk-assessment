@@ -9,7 +9,8 @@ FastAPI + SQLite service that receives 6am/6pm log batches from employee machine
 ```text
 backend/
 ├── app/
-│   ├── config.py          # Host, port, SQLite path, & Ollama / SKILL.md settings
+│   ├── config.py          # Host, port, SQLite/keys paths, & Ollama / SKILL.md settings
+│   ├── crypto.py          # RSA-2048 keypair management & RSA-OAEP-256 + AES-256-GCM decryption
 │   ├── database.py        # SQLite WAL schema (sync_batches, chat_turns, turn_files) & queries
 │   ├── schemas.py         # Request/response Pydantic models (including per-category scores)
 │   ├── pairing.py         # Automatic prompt/response pairing (in-batch & cross-batch) + file storage
@@ -45,6 +46,8 @@ Interactive API documentation is available at `http://localhost:8000/docs`.
 
 ## ⚙️ Environment Variables
 
+- `AIRISK_REQUIRE_ENCRYPTION` — Reject unencrypted plaintext batch entries when `true` (default: `false`).
+- `AIRISK_KEYS_DIR` — Directory for `private_key.pem` and `public_key.pem` (default: `backend/data/keys`).
 - `AIRISK_OLLAMA_URL` — Ollama server URL (default: `http://localhost:11434`).
 - `AIRISK_OLLAMA_MODEL` — Ollama model name (default: `gemma2:9b`).
 - `AIRISK_OLLAMA_NUM_CTX` — Context window size (default: `8192`).
@@ -55,7 +58,8 @@ Interactive API documentation is available at `http://localhost:8000/docs`.
 
 ## 🔌 API Endpoints
 
-- `GET /api/health` — Server health check.
+- `GET /api/health` — Server health check (includes active `encryptionKeyId`).
+- `GET /api/crypto/public-key` — Serves the backend's RSA-2048 public key (`keyId`, `alg`, `publicKeyPem`, `publicKeySpkiBase64`) for client installers.
 - `GET /api/llm/status` — Checks Ollama reachability, installed models, `SKILL.md` status, and worker state.
 - `POST /api/logs/batch` — Ingests 6am/6pm client batches, pairs prompts with responses, saves prompt/response files in `turn_files`, and queues turns for background LLM scoring.
 - `GET /api/turns` — Lists stored turns with `files`, `riskScore`, `riskLevel`, `riskCategories`, `categoryScores`, and `riskReasoning` (filters: `username`, `hostname`, `platform`, `analysis_status`, `risk_level`, `paired_only`, `include_file_content`, `limit`, `offset`).

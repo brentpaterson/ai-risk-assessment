@@ -1,7 +1,8 @@
 param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "AIRiskAssessment"),
     [string]$BackendUrl = "",
-    [string]$ExtensionId = ""
+    [string]$ExtensionId = "",
+    [string]$PublicKeyFile = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,6 +22,28 @@ function Convert-BytesToChromeId([byte[]]$InputBytes) {
         $chars[$i * 2 + 1] = [char]([int][char]'a' + $lo)
     }
     return -join $chars
+}
+
+function Convert-PemToPublicKeyBundle([string]$PemText) {
+    $lines = $PemText -split "`r?`n" | Where-Object {
+        $trimmed = $_.Trim()
+        $trimmed -and (-not $trimmed.StartsWith("-----"))
+    }
+    $spkiBase64 = ($lines -join "").Trim()
+    $spkiBytes = [Convert]::FromBase64String($spkiBase64)
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hashBytes = $sha256.ComputeHash($spkiBytes)
+    } finally {
+        $sha256.Dispose()
+    }
+    $keyId = ([System.BitConverter]::ToString($hashBytes) -replace "-", "").ToLowerInvariant().Substring(0, 16)
+    return [ordered]@{
+        keyId               = $keyId
+        alg                 = "RSA-OAEP-256+AES-256-GCM"
+        publicKeySpkiBase64 = $spkiBase64
+        publicKeyPem        = $PemText.Trim()
+    }
 }
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -86,7 +109,55 @@ if (-not (Test-Path $configPath)) {
     }
 }
 
-# 3. Compute allowed Chrome Extension IDs (manifest key + local unpacked path fallback)
+# 3. Provision backend public key for client-side log encryption (public_key.json)
+$publicKeyPath = Join-Path $InstallDir "public_key.json"
+$publicKeyStatus = "Not provisioned (start backend and re-run install-dev.ps1)"
+$publicKeyBundle = $null
+
+if ($PublicKeyFile -and (Test-Path $PublicKeyFile)) {
+    $rawInput = (Get-Content -Raw -Path $PublicKeyFile).Trim()
+    if ($rawInput.StartsWith("{")) {
+        $publicKeyBundle = $rawInput | ConvertFrom-Json
+    } else {
+        $publicKeyBundle = Convert-PemToPublicKeyBundle $rawInput
+    }
+    $publicKeyStatus = "Loaded from $PublicKeyFile (keyId: $($publicKeyBundle.keyId))"
+} else {
+    try {
+        $backendUri = [Uri]$resolvedBackendUrl
+        $publicKeyUrl = "$($backendUri.Scheme)://$($backendUri.Authority)/api/crypto/public-key"
+        $fetched = Invoke-RestMethod -Uri $publicKeyUrl -Method Get -TimeoutSec 5
+        if ($fetched -and $fetched.publicKeySpkiBase64) {
+            $publicKeyBundle = [ordered]@{
+                keyId               = $fetched.keyId
+                alg                 = $fetched.alg
+                publicKeySpkiBase64 = $fetched.publicKeySpkiBase64
+                publicKeyPem        = $fetched.publicKeyPem
+            }
+            $publicKeyStatus = "Fetched from $publicKeyUrl (keyId: $($fetched.keyId))"
+        }
+    } catch {
+        # Fallback for single-machine local dev: read backend/data/keys/public_key.pem if present
+        $localBackendPem = Join-Path $repoRoot "backend\data\keys\public_key.pem"
+        if (Test-Path $localBackendPem) {
+            $pemContent = Get-Content -Raw -Path $localBackendPem
+            $publicKeyBundle = Convert-PemToPublicKeyBundle $pemContent
+            $publicKeyStatus = "Loaded from local backend key (keyId: $($publicKeyBundle.keyId))"
+        } elseif (Test-Path $publicKeyPath) {
+            try {
+                $existingKey = Get-Content -Raw -Path $publicKeyPath | ConvertFrom-Json
+                $publicKeyStatus = "Kept existing key (keyId: $($existingKey.keyId))"
+            } catch {}
+        }
+    }
+}
+
+if ($publicKeyBundle) {
+    $keyJsonOut = ($publicKeyBundle | ConvertTo-Json -Depth 4 -Compress)
+    [System.IO.File]::WriteAllText($publicKeyPath, $keyJsonOut, $utf8NoBom)
+}
+
+# 4. Compute allowed Chrome Extension IDs (manifest key + local unpacked path fallback)
 $allowedIds = New-Object System.Collections.Generic.List[string]
 
 if ($ExtensionId) {
@@ -118,7 +189,7 @@ if (Test-Path $extManifestPath) {
 
 $allowedOrigins = $allowedIds | ForEach-Object { "chrome-extension://$_/" }
 
-# 4. Write Native Messaging Host manifest (UTF-8 without BOM)
+# 5. Write Native Messaging Host manifest (UTF-8 without BOM)
 $hostName = "com.airisk.logger"
 $hostManifestPath = Join-Path $binDir "$hostName.json"
 $hostManifestObj = [ordered]@{
@@ -131,7 +202,7 @@ $hostManifestObj = [ordered]@{
 $hostManifestJson = $hostManifestObj | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText($hostManifestPath, $hostManifestJson, $utf8NoBom)
 
-# 5. Register Native Messaging Host in HKCU (no Administrator privileges required)
+# 6. Register Native Messaging Host in HKCU (no Administrator privileges required)
 $regPaths = @(
     "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$hostName"
 )
@@ -142,7 +213,7 @@ foreach ($regPath in $regPaths) {
     Set-ItemProperty -Path $regPath -Name "(Default)" -Value $hostManifestPath
 }
 
-# 6. Register 6:00 AM / 6:00 PM Windows Scheduled Task (runs on next wake/boot if missed)
+# 7. Register 6:00 AM / 6:00 PM Windows Scheduled Task (runs on next wake/boot if missed)
 $taskAction = New-ScheduledTaskAction -Execute $uploaderExePath
 $triggerMorning = New-ScheduledTaskTrigger -Daily -At "06:00"
 $triggerEvening = New-ScheduledTaskTrigger -Daily -At "18:00"
@@ -167,6 +238,7 @@ Write-Host "  Writer Binary   : $writerExePath"
 Write-Host "  Uploader Binary : $uploaderExePath"
 Write-Host "  Scheduled Task  : $taskName (Daily at 6:00 AM & 6:00 PM + StartWhenAvailable)"
 Write-Host "  Backend URL     : $resolvedBackendUrl"
+Write-Host "  Public Key      : $publicKeyStatus"
 Write-Host "  Config File     : $configPath"
 Write-Host "  Extension ID    : $($allowedIds[0])"
 Write-Host "  Log File Path   : $logFilePath"

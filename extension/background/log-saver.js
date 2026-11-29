@@ -69,11 +69,26 @@ const AIRiskLogSaver = {
   },
 
   /**
-   * Sends a single entry to the local Native Messaging writer to append to the log file.
+   * Encrypts (when backend public key is provisioned) and sends a single entry
+   * to the local Native Messaging writer to append to the log file.
    */
-  commitEntry(type, payload, resolvedSource) {
+  async commitEntry(type, payload, resolvedSource) {
     const entry = this.buildEntry(type, payload, resolvedSource);
-    return this.sendToNativeHost(entry);
+
+    if (typeof AIRiskCrypto !== "undefined") {
+      try {
+        const encryptedEnvelope = await AIRiskCrypto.encryptEntry(entry, this.HOST_NAME);
+        if (encryptedEnvelope) {
+          return await this.sendToNativeHost(encryptedEnvelope);
+        }
+      } catch (err) {
+        // Never silently downgrade to plaintext when a public key is configured
+        console.error("[AIRiskLogSaver] Refusing to save plaintext after encryption error:", err);
+        return { ok: false, error: `encryption_failed: ${err.message}` };
+      }
+    }
+
+    return await this.sendToNativeHost(entry);
   },
 
   /**

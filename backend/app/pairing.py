@@ -1,14 +1,15 @@
-"""Automatic prompt-response pairing and transactional batch ingestion."""
+"""Automatic prompt-response pairing, envelope decryption, and transactional batch ingestion."""
 
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
-from .config import CROSS_BATCH_PAIR_WINDOW_SECONDS
+from .config import CROSS_BATCH_PAIR_WINDOW_SECONDS, REQUIRE_ENCRYPTION
+from .crypto import decrypt_log_envelope
 from .database import get_connection
 from .risk_analyzer import enqueue_turns_for_analysis
-from .schemas import AttachedFileIn, BatchUploadIn, LogEntryIn
+from .schemas import AttachedFileIn, BatchUploadIn, EncryptedLogEntryIn, LogEntryIn
 
 
 def parse_iso_timestamp(ts: Optional[str]) -> Optional[float]:
@@ -83,14 +84,51 @@ def _insert_turn_files(
     return inserted
 
 
-def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict:
+def _resolve_batch_entries(
+    entries: list,
+    *,
+    keys_dir: Optional[Path] = None,
+    require_encryption: Optional[bool] = None,
+) -> tuple[list[LogEntryIn], int]:
+    """Decrypts any RSA-OAEP+AES-GCM encrypted entries into validated LogEntryIn objects."""
+    enforce_enc = REQUIRE_ENCRYPTION if require_encryption is None else require_encryption
+    resolved: list[LogEntryIn] = []
+    decrypted_count = 0
+
+    for entry in entries:
+        if isinstance(entry, EncryptedLogEntryIn):
+            decrypted_dict = decrypt_log_envelope(entry.model_dump(), keys_dir=keys_dir)
+            resolved.append(LogEntryIn.model_validate(decrypted_dict))
+            decrypted_count += 1
+        else:
+            if enforce_enc:
+                raise ValueError(
+                    "Unencrypted log entry rejected because AIRISK_REQUIRE_ENCRYPTION is enabled"
+                )
+            resolved.append(entry)
+
+    return resolved, decrypted_count
+
+
+def ingest_batch(
+    payload: BatchUploadIn,
+    db_path: Optional[Path] = None,
+    *,
+    keys_dir: Optional[Path] = None,
+    require_encryption: Optional[bool] = None,
+) -> dict:
     """
-    Persists a 6am/6pm client batch in a single transaction, automatically pairing
-    each outbound prompt (and prompt files) with its corresponding inbound response
-    (and generated response files), including turns across 6am/6pm upload boundaries.
+    Decrypts (when encrypted) and persists a 6am/6pm client batch in a single transaction,
+    automatically pairing each outbound prompt (and prompt files) with its corresponding
+    inbound response (and generated response files), including turns across 6am/6pm boundaries.
     """
     now_iso = datetime.now(timezone.utc).isoformat()
-    ordered_entries = sort_entries_chronologically(payload.entries)
+    plaintext_entries, decrypted_count = _resolve_batch_entries(
+        payload.entries,
+        keys_dir=keys_dir,
+        require_encryption=require_encryption,
+    )
+    ordered_entries = sort_entries_chronologically(plaintext_entries)
 
     # Track newly built turns in this batch and the latest unanswered turn per platform
     new_turns: list[dict] = []
@@ -286,6 +324,7 @@ def ingest_batch(payload: BatchUploadIn, db_path: Optional[Path] = None) -> dict
         "ok": True,
         "batchId": batch_id,
         "receivedEntries": len(ordered_entries),
+        "decryptedEntries": decrypted_count,
         "turnsCreated": len(new_turns),
         "turnsPairedFromPreviousBatch": turns_updated,
         "filesSaved": prompt_files_saved + response_files_saved,

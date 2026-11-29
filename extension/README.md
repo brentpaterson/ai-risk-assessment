@@ -45,7 +45,8 @@ extension/
 │
 ├── background/                      # Background Service Worker (ephemeral event worker)
 │   ├── service-worker.js            # Lifecycle listeners, active tab tracking, & dynamic icon badge updates
-│   ├── log-saver.js                 # Deduplicates (Network over DOM) & sends entries via Native Messaging
+│   ├── crypto-helper.js             # Hybrid RSA-OAEP-256 + AES-256-GCM encryption via Web Crypto API
+│   ├── log-saver.js                 # Deduplicates (Network over DOM), encrypts, & sends via Native Messaging
 │   └── backend-dispatcher.js        # Optional real-time forwarding stub
 │
 └── popup/                           # Browser Action UI (toolbar popup)

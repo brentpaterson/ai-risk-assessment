@@ -1,6 +1,6 @@
 """Pydantic request and response models for the AI Risk Assessment API."""
 
-from typing import Literal, Optional
+from typing import Literal, Optional, Union
 from pydantic import BaseModel, Field
 
 
@@ -20,7 +20,7 @@ UploadedFileIn = AttachedFileIn
 
 
 class LogEntryIn(BaseModel):
-    """Single JSONL entry captured by the Chrome extension."""
+    """Single plaintext JSONL entry captured by the Chrome extension."""
 
     timestamp: str
     type: Literal["prompt", "response"]
@@ -31,6 +31,17 @@ class LogEntryIn(BaseModel):
     files: list[AttachedFileIn] = Field(default_factory=list)
 
 
+class EncryptedLogEntryIn(BaseModel):
+    """Hybrid-encrypted (RSA-OAEP-256 + AES-256-GCM) JSONL entry from the Chrome extension."""
+
+    encrypted: Literal[True]
+    alg: str = "RSA-OAEP-256+AES-256-GCM"
+    keyId: str = ""
+    encryptedKey: str = Field(..., min_length=1)
+    iv: str = Field(..., min_length=1)
+    ciphertext: str = Field(..., min_length=1)
+
+
 class BatchUploadIn(BaseModel):
     """6am/6pm batch payload sent by client-agent ScheduledLogUploader."""
 
@@ -39,18 +50,26 @@ class BatchUploadIn(BaseModel):
     userDomain: str = ""
     sentAt: str
     entryCount: int = Field(..., ge=0)
-    entries: list[LogEntryIn] = Field(default_factory=list)
+    entries: list[Union[EncryptedLogEntryIn, LogEntryIn]] = Field(default_factory=list)
 
 
 class BatchUploadOut(BaseModel):
     ok: bool = True
     batchId: int
     receivedEntries: int
+    decryptedEntries: int = 0
     turnsCreated: int
     turnsPairedFromPreviousBatch: int
     filesSaved: int = 0
     promptFilesSaved: int = 0
     responseFilesSaved: int = 0
+
+
+class PublicKeyOut(BaseModel):
+    keyId: str
+    alg: str
+    publicKeyPem: str
+    publicKeySpkiBase64: str
 
 
 class TurnFileOut(BaseModel):

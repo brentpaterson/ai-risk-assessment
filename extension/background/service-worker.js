@@ -2,6 +2,7 @@ importScripts(
   "/shared/constants.js",
   "/shared/allowed-domains.js",
   "/background/backend-dispatcher.js",
+  "/background/crypto-helper.js",
   "/background/log-saver.js"
 );
 
@@ -125,10 +126,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.runtime.onInstalled.addListener(() => {
   // Purge any legacy prompt/session data previously written to disk
   chrome.storage.local.remove(["capturedPrompts", "capturedSessions"]).catch(() => {});
+  if (typeof AIRiskCrypto !== "undefined") {
+    AIRiskCrypto.refreshPublicKey().catch(() => {});
+  }
   updateActiveTabIcon();
 });
 
 chrome.runtime.onStartup.addListener(() => {
+  if (typeof AIRiskCrypto !== "undefined") {
+    AIRiskCrypto.refreshPublicKey().catch(() => {});
+  }
   updateActiveTabIcon();
 });
 

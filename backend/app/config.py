@@ -5,11 +5,21 @@ from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BACKEND_ROOT / "data" / "airisk.db"
+DEFAULT_KEYS_DIR = BACKEND_ROOT / "data" / "keys"
 DEFAULT_SKILL_PATH = BACKEND_ROOT / "skills" / "risk-assessment" / "SKILL.md"
 
 DB_PATH = Path(os.environ.get("AIRISK_DB_PATH", str(DEFAULT_DB_PATH)))
+KEYS_DIR = Path(os.environ.get("AIRISK_KEYS_DIR", str(DEFAULT_KEYS_DIR)))
 HOST = os.environ.get("AIRISK_HOST", "0.0.0.0")
 PORT = int(os.environ.get("AIRISK_PORT", "8000"))
+
+# When true, POST /api/logs/batch rejects unencrypted plaintext entries
+REQUIRE_ENCRYPTION = os.environ.get("AIRISK_REQUIRE_ENCRYPTION", "false").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
 
 # Maximum time gap (seconds) to pair a trailing prompt from a previous 6am/6pm batch
 # with a leading response in the next batch for the same user/machine/platform.
