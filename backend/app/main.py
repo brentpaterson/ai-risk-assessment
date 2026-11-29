@@ -6,11 +6,17 @@ from contextlib import asynccontextmanager
 from typing import Optional
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .client_packager import (
+    build_client_package_zip,
+    build_remote_bootstrap_ps1,
+    get_deploy_info,
+    resolve_server_base_url,
+)
 from .config import BACKEND_ROOT, HOST, PORT
 from .crypto import ensure_keypair, get_public_key_bundle
 from .database import (
@@ -81,6 +87,29 @@ def health_check() -> dict:
 @app.get("/api/crypto/public-key", response_model=PublicKeyOut)
 def get_encryption_public_key() -> dict:
     return get_public_key_bundle()
+
+
+@app.get("/api/client/deploy-info")
+def client_deploy_info(request: Request) -> dict:
+    return get_deploy_info(str(request.base_url))
+
+
+@app.get("/api/client/install.ps1", response_class=PlainTextResponse)
+def download_client_install_script(request: Request) -> PlainTextResponse:
+    base_url = resolve_server_base_url(str(request.base_url))
+    script = build_remote_bootstrap_ps1(base_url)
+    return PlainTextResponse(content=script, media_type="text/plain; charset=utf-8")
+
+
+@app.get("/api/client/package.zip")
+def download_client_package(request: Request) -> Response:
+    base_url = resolve_server_base_url(str(request.base_url))
+    zip_bytes = build_client_package_zip(base_url)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="airisk-client-package.zip"'},
+    )
 
 
 @app.get("/api/llm/status", response_model=LlmStatusOut)

@@ -29,6 +29,10 @@
           <span id="llm-status-text">Checking Ollama…</span>
         </div>
 
+        <button id="btn-deploy-client" class="btn btn-secondary" type="button" title="Install the extension & encrypted client agent on other computers on your network">
+          Deploy Client
+        </button>
+
         <button id="btn-analyze-pending" class="btn btn-primary" type="button" title="Queue all pending and failed turns for local LLM risk analysis">
           <span>Analyze Pending</span>
           <span id="pending-badge" class="badge-count hidden">0</span>
@@ -282,6 +286,45 @@
       <!-- Populated dynamically when a turn row is clicked -->
     </div>
   </aside>
+
+  <!-- Deploy Client Modal -->
+  <div id="deploy-backdrop" class="modal-backdrop hidden"></div>
+  <div id="deploy-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="deploy-modal-title">
+    <div class="modal-header">
+      <div>
+        <h2 id="deploy-modal-title">Deploy to Another Computer</h2>
+        <p id="deploy-key-meta" class="muted small">Pre-configured with this server's URL and RSA-2048 public key</p>
+      </div>
+      <button id="btn-close-deploy" class="btn btn-ghost btn-sm" type="button" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="deploy-block">
+        <h3>Option 1 — One-Line PowerShell Install (Recommended)</h3>
+        <p class="muted small">Run this in PowerShell on any Windows computer on the same local network (no Git or Admin rights needed):</p>
+        <div class="cmd-row">
+          <code id="deploy-install-cmd" class="cmd-code">Loading…</code>
+          <button id="btn-copy-deploy-cmd" class="btn btn-primary btn-sm" type="button">Copy</button>
+        </div>
+      </div>
+
+      <div class="deploy-block">
+        <h3>Option 2 — Offline / Manual ZIP Bundle</h3>
+        <p class="muted small">Download a self-contained ZIP with the Chrome extension, client agent, RSA public key, server config, and <code>install-client.ps1</code>:</p>
+        <a id="btn-download-client-zip" class="btn btn-secondary btn-sm" href="/api/client/package.zip" download>
+          Download airisk-client-package.zip
+        </a>
+      </div>
+
+      <div class="deploy-block">
+        <h3>Final Step on Each Client PC (10 seconds)</h3>
+        <ol class="deploy-steps">
+          <li>Open Google Chrome and go to <code>chrome://extensions</code>.</li>
+          <li>Enable <strong>Developer mode</strong> (top-right toggle).</li>
+          <li>Click <strong>Load unpacked</strong> and select <code>%LocalAppData%\AIRiskAssessment\extension</code> (the installer copies this path to the clipboard automatically).</li>
+        </ol>
+      </div>
+    </div>
+  </div>
 
   <script src="/dashboard/app.js"></script>
 </body>

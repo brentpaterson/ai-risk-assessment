@@ -26,7 +26,17 @@ ai-risk-assessment/
 
 ---
 
-## 🚀 Local Setup (Windows)
+## 🚀 Setup & Network Deployment
+
+For full step-by-step instructions on installing the LLM + Dashboard server on one computer and deploying the encrypted client + Chrome extension to other computers on your network, see **[DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)**.
+
+### Quick Start (Server Computer)
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-server.ps1
+```
+Then open the **Risk Dashboard** at `http://localhost:8000` and click **Deploy Client** to copy the one-line installer for other computers on your LAN (`irm http://<server-ip>:8000/api/client/install.ps1 | iex`).
+
+### Manual / Single-PC Dev Setup
 
 ### 1. Install the Client Agent (Logger + 6am/6pm Uploader)
 Run once in PowerShell from the repository root (no Administrator privileges required):

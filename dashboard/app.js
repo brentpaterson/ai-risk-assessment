@@ -452,6 +452,25 @@
     $("turn-drawer").setAttribute("aria-hidden", "true");
   }
 
+  async function openDeployModal() {
+    $("deploy-backdrop").classList.remove("hidden");
+    $("deploy-modal").classList.remove("hidden");
+    $("deploy-install-cmd").textContent = "Loading server LAN info…";
+    try {
+      const info = await apiJson("/api/client/deploy-info");
+      $("deploy-install-cmd").textContent = info.installCommand;
+      $("btn-download-client-zip").href = info.packageZipUrl;
+      $("deploy-key-meta").textContent = `Server: ${info.serverBaseUrl} · RSA Public Key ID: ${info.encryptionKeyId}`;
+    } catch (err) {
+      $("deploy-install-cmd").textContent = `Error: ${err.message}`;
+    }
+  }
+
+  function closeDeployModal() {
+    $("deploy-backdrop").classList.add("hidden");
+    $("deploy-modal").classList.add("hidden");
+  }
+
   function renderTurnDrawer(turn) {
     $("drawer-title").textContent = `Turn #${turn.id}`;
     $("drawer-subtitle").textContent = `${turn.username}@${turn.hostname} · ${turn.platform} (${turn.model || "auto"}) · Batch #${turn.batchId}`;
@@ -676,6 +695,18 @@
   function initEvents() {
     $("btn-refresh").addEventListener("click", () => refreshAll());
     $("toggle-autorefresh").addEventListener("change", () => setupAutoRefresh());
+    $("btn-deploy-client").addEventListener("click", () => openDeployModal());
+    $("btn-close-deploy").addEventListener("click", () => closeDeployModal());
+    $("deploy-backdrop").addEventListener("click", () => closeDeployModal());
+    $("btn-copy-deploy-cmd").addEventListener("click", async () => {
+      const cmd = $("deploy-install-cmd").textContent || "";
+      try {
+        await navigator.clipboard.writeText(cmd);
+        showToast("Copied client install command to clipboard.");
+      } catch {
+        showToast("Copy failed — select and copy the command manually.", true);
+      }
+    });
 
     $("btn-analyze-pending").addEventListener("click", async () => {
       const btn = $("btn-analyze-pending");
@@ -755,8 +786,9 @@
     $("btn-close-drawer").addEventListener("click", closeTurnDrawer);
     $("drawer-backdrop").addEventListener("click", closeTurnDrawer);
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && state.selectedTurnId !== null) {
-        closeTurnDrawer();
+      if (e.key === "Escape") {
+        if (state.selectedTurnId !== null) closeTurnDrawer();
+        if (!$("deploy-modal").classList.contains("hidden")) closeDeployModal();
       }
     });
 
