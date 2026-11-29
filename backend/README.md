@@ -1,6 +1,6 @@
 # AI Risk Assessment - Backend
 
-FastAPI + SQLite service that receives 6am/6pm log batches from employee machines, automatically pairs each outbound prompt (and any prompt/response files) with its inbound AI response into conversation turns, and exposes query/summary endpoints for the dashboard and upcoming AI risk scorer.
+FastAPI + SQLite service that receives 6am/6pm log batches from employee machines, automatically pairs each outbound prompt (and any prompt/response files) with its inbound AI response into conversation turns, scores each turn locally using **Ollama + `SKILL.md`**, and exposes query/summary endpoints for the dashboard.
 
 ---
 
@@ -9,38 +9,58 @@ FastAPI + SQLite service that receives 6am/6pm log batches from employee machine
 ```text
 backend/
 ├── app/
-│   ├── config.py          # Host, port, & SQLite database path settings
+│   ├── config.py          # Host, port, SQLite path, & Ollama / SKILL.md settings
 │   ├── database.py        # SQLite WAL schema (sync_batches, chat_turns, turn_files) & queries
-│   ├── schemas.py         # Request/response Pydantic models
+│   ├── schemas.py         # Request/response Pydantic models (including per-category scores)
 │   ├── pairing.py         # Automatic prompt/response pairing (in-batch & cross-batch) + file storage
-│   ├── risk_analyzer.py   # Pluggable stub for upcoming local LLM risk scoring
+│   ├── file_extractor.py  # Extracts readable text from UTF-8, PDF, DOCX, XLSX, & PPTX files
+│   ├── risk_analyzer.py   # Ollama /api/chat client, SKILL.md loader, & serialized background worker
 │   └── main.py            # FastAPI routes
+├── skills/
+│   └── risk-assessment/
+│       ├── SKILL.md       # Editable risk-scoring rubric (4 proposal categories + 0-100 scale)
+│       └── Modelfile      # Optional Ollama Modelfile alias for Gemma 2 9B
 └── pyproject.toml         # Python dependencies (managed via uv)
 ```
 
 ---
 
-## 🚀 Running Locally
+## 🚀 Running Locally (With Ollama)
 
-From the repository root:
+1. **Install & pull the local model in Ollama** *(defaults to `gemma2:9b` 4-bit GGUF per the capstone proposal)*:
+   ```powershell
+   ollama pull gemma2:9b
+   ```
+   *(You can switch models anytime via `$env:AIRISK_OLLAMA_MODEL="gemma3:12b"` or edit `backend/skills/risk-assessment/SKILL.md` live—changes reload automatically.)*
 
-```powershell
-# Install/sync dependencies (automatically provisions Python & .venv if needed)
-uv sync --directory backend
+2. **Start the FastAPI backend** from the repository root:
+   ```powershell
+   uv sync --directory backend
+   uv run --directory backend uvicorn app.main:app --host 0.0.0.0 --port 8000
+   ```
 
-# Start the backend server on http://0.0.0.0:8000
-uv run --directory backend uvicorn app.main:app --host 0.0.0.0 --port 8000
-```
+Interactive API documentation is available at `http://localhost:8000/docs`.
 
-Interactive API documentation is automatically available at `http://localhost:8000/docs`.
+---
+
+## ⚙️ Environment Variables
+
+- `AIRISK_OLLAMA_URL` — Ollama server URL (default: `http://localhost:11434`).
+- `AIRISK_OLLAMA_MODEL` — Ollama model name (default: `gemma2:9b`).
+- `AIRISK_OLLAMA_NUM_CTX` — Context window size (default: `8192`).
+- `AIRISK_SKILL_PATH` — Path to the rubric file (default: `backend/skills/risk-assessment/SKILL.md`).
+- `AIRISK_AUTO_ANALYZE` — Auto-score incoming batches in the background (`true` by default; set `false` to score only on demand).
 
 ---
 
 ## 🔌 API Endpoints
 
 - `GET /api/health` — Server health check.
-- `POST /api/logs/batch` — Ingests 6am/6pm client batches (`hostname`, `username`, `userDomain`, `sentAt`, `entryCount`, `entries`) and pairs prompts with responses, saving attached files into `turn_files` (`direction`: `"prompt"` or `"response"`).
-- `GET /api/turns` — Lists stored conversation turns and their `files` (filters: `username`, `hostname`, `platform`, `analysis_status`, `risk_level`, `paired_only`, `include_file_content`, `limit`, `offset`).
-- `GET /api/turns/{turn_id}` — Fetches a single conversation turn and its `files` (`include_file_content` defaults to `true`).
+- `GET /api/llm/status` — Checks Ollama reachability, installed models, `SKILL.md` status, and worker state.
+- `POST /api/logs/batch` — Ingests 6am/6pm client batches, pairs prompts with responses, saves prompt/response files in `turn_files`, and queues turns for background LLM scoring.
+- `GET /api/turns` — Lists stored turns with `files`, `riskScore`, `riskLevel`, `riskCategories`, `categoryScores`, and `riskReasoning` (filters: `username`, `hostname`, `platform`, `analysis_status`, `risk_level`, `paired_only`, `include_file_content`, `limit`, `offset`).
+- `GET /api/turns/{turn_id}` — Fetches a single conversation turn.
+- `POST /api/turns/{turn_id}/analyze` — Manually analyze or re-analyze a turn (`?sync=true` waits and returns the scored turn).
+- `POST /api/analyze/pending` — Queues all `pending` (and optionally `failed`) turns for background scoring.
 - `GET /api/batches` — Lists received 6am/6pm upload batches.
-- `GET /api/stats` — Aggregated counts for the dashboard (`totalTurns`, `pairedTurns`, `unansweredPrompts`, `totalFiles`, `promptFiles`, `responseFiles`, `byAnalysisStatus`, `byRiskLevel`, `byPlatform`).
+- `GET /api/stats` — Dashboard metrics (`totalTurns`, `pairedTurns`, `averageRiskScore`, `maxRiskScore`, `byRiskLevel`, `byCategory`, `totalFiles`, `promptFiles`, `responseFiles`, `byAnalysisStatus`, `byPlatform`).

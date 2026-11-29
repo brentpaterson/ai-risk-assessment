@@ -8,21 +8,48 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import HOST, PORT
-from .database import get_stats, get_turn_by_id, init_db, list_batches, list_turns
+from .database import (
+    get_pending_turn_ids,
+    get_stats,
+    get_turn_by_id,
+    init_db,
+    list_batches,
+    list_turns,
+    requeue_turns_for_analysis,
+)
 from .pairing import ingest_batch
-from .schemas import BatchUploadIn, BatchUploadOut, ChatTurnOut, SyncBatchOut, TurnListOut
+from .risk_analyzer import (
+    analyze_turn_now,
+    check_ollama_status,
+    enqueue_turns_for_analysis,
+    start_analysis_worker,
+    stop_analysis_worker,
+)
+from .schemas import (
+    AnalyzeTriggerOut,
+    BatchUploadIn,
+    BatchUploadOut,
+    ChatTurnOut,
+    LlmStatusOut,
+    SyncBatchOut,
+    TurnListOut,
+)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    yield
+    start_analysis_worker()
+    try:
+        yield
+    finally:
+        stop_analysis_worker()
 
 
 app = FastAPI(
     title="AI Risk Assessment Backend",
-    version="0.1.0",
-    description="Local-network batch ingestion, automatic prompt/response pairing, and risk dashboard API.",
+    version="0.2.0",
+    description="Local-network batch ingestion, automatic prompt/response pairing, local Ollama LLM risk scoring, and dashboard API.",
     lifespan=lifespan,
 )
 
@@ -38,6 +65,11 @@ app.add_middleware(
 @app.get("/api/health")
 def health_check() -> dict:
     return {"status": "ok"}
+
+
+@app.get("/api/llm/status", response_model=LlmStatusOut)
+def get_llm_status() -> dict:
+    return check_ollama_status()
 
 
 @app.post("/api/logs/batch", response_model=BatchUploadOut)
@@ -85,6 +117,43 @@ def get_single_turn(
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
     return turn
+
+
+@app.post("/api/turns/{turn_id}/analyze", response_model=ChatTurnOut)
+def analyze_single_turn(
+    turn_id: int,
+    sync: bool = Query(default=True),
+) -> dict:
+    existing = get_turn_by_id(turn_id, include_file_content=False)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Turn not found")
+
+    if sync:
+        updated = analyze_turn_now(turn_id)
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Turn not found")
+        return updated
+
+    requeue_turns_for_analysis([turn_id])
+    enqueue_turns_for_analysis([turn_id], force_start=True)
+    updated = get_turn_by_id(turn_id, include_file_content=True)
+    return updated or existing
+
+
+@app.post("/api/analyze/pending", response_model=AnalyzeTriggerOut)
+def analyze_pending_turns(
+    include_failed: bool = Query(default=True),
+    limit: int = Query(default=200, ge=1, le=1000),
+) -> dict:
+    turn_ids = get_pending_turn_ids(include_failed=include_failed, limit=limit)
+    if turn_ids:
+        requeue_turns_for_analysis(turn_ids)
+        enqueue_turns_for_analysis(turn_ids, force_start=True)
+    return {
+        "ok": True,
+        "queuedCount": len(turn_ids),
+        "turnIds": turn_ids,
+    }
 
 
 @app.get("/api/batches", response_model=list[SyncBatchOut])

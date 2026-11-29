@@ -1,0 +1,11 @@
+# Optional Ollama Modelfile for creating a dedicated local risk-assessor alias.
+# Usage (optional — backend/app/risk_analyzer.py already loads SKILL.md automatically):
+#   ollama pull gemma2:9b
+#   ollama create airisk-gemma2 -f backend/skills/risk-assessment/Modelfile
+#   $env:AIRISK_OLLAMA_MODEL="airisk-gemma2"
+
+FROM gemma2:9b
+
+PARAMETER temperature 0.1
+PARAMETER top_p 0.9
+PARAMETER num_ctx 8192

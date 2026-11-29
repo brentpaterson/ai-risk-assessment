@@ -66,6 +66,12 @@ class TurnFileOut(BaseModel):
     createdAt: str
 
 
+class CategoryRiskOut(BaseModel):
+    score: float = Field(..., ge=0.0, le=100.0)
+    level: Literal["none", "low", "medium", "high", "critical"]
+    findings: list[str] = Field(default_factory=list)
+
+
 class ChatTurnOut(BaseModel):
     id: int
     batchId: int
@@ -87,7 +93,10 @@ class ChatTurnOut(BaseModel):
     riskScore: Optional[float] = None
     riskLevel: Optional[str] = None
     riskCategories: list[str] = Field(default_factory=list)
+    categoryScores: dict[str, CategoryRiskOut] = Field(default_factory=dict)
     riskReasoning: Optional[str] = None
+    analysisModel: Optional[str] = None
+    analysisError: Optional[str] = None
     analyzedAt: Optional[str] = None
 
 
@@ -108,3 +117,22 @@ class SyncBatchOut(BaseModel):
     entryCount: int
     turnsCreated: int
     turnsUpdated: int
+
+
+class LlmStatusOut(BaseModel):
+    reachable: bool
+    ollamaUrl: str
+    configuredModel: str
+    modelAvailable: bool
+    availableModels: list[str] = Field(default_factory=list)
+    skillPath: str
+    skillLoaded: bool
+    autoAnalyze: bool
+    workerRunning: bool
+    error: Optional[str] = None
+
+
+class AnalyzeTriggerOut(BaseModel):
+    ok: bool = True
+    queuedCount: int
+    turnIds: list[int] = Field(default_factory=list)

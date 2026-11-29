@@ -1,12 +1,20 @@
-"""SQLite persistence layer for batches, paired conversation turns, and turn files."""
+"""SQLite persistence layer for batches, paired conversation turns, turn files, and risk scores."""
 
 import json
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
 from .config import DB_PATH
+
+RISK_CATEGORY_KEYS = (
+    "secrets_and_credentials",
+    "pii_and_compliance",
+    "intellectual_property",
+    "permission_scope",
+)
 
 
 SCHEMA_SQL = """
@@ -42,7 +50,10 @@ CREATE TABLE IF NOT EXISTS chat_turns (
     risk_score REAL,
     risk_level TEXT,
     risk_categories TEXT,
+    category_scores TEXT,
     risk_reasoning TEXT,
+    analysis_model TEXT,
+    analysis_error TEXT,
     analyzed_at TEXT
 );
 
@@ -92,12 +103,23 @@ def init_db(db_path: Optional[Path] = None) -> None:
     with get_connection(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
 
-        # Ensure existing databases created before 'direction' was added migrate seamlessly
-        cols = [
+        # Auto-migrate existing databases seamlessly
+        turn_cols = [
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(chat_turns)").fetchall()
+        ]
+        if "category_scores" not in turn_cols:
+            conn.execute("ALTER TABLE chat_turns ADD COLUMN category_scores TEXT")
+        if "analysis_model" not in turn_cols:
+            conn.execute("ALTER TABLE chat_turns ADD COLUMN analysis_model TEXT")
+        if "analysis_error" not in turn_cols:
+            conn.execute("ALTER TABLE chat_turns ADD COLUMN analysis_error TEXT")
+
+        file_cols = [
             row["name"]
             for row in conn.execute("PRAGMA table_info(turn_files)").fetchall()
         ]
-        if "direction" not in cols:
+        if "direction" not in file_cols:
             conn.execute(
                 "ALTER TABLE turn_files ADD COLUMN direction TEXT NOT NULL DEFAULT 'prompt'"
             )
@@ -125,6 +147,18 @@ def row_to_turn_file_dict(row: sqlite3.Row, *, include_content: bool = True) -> 
     }
 
 
+def _parse_category_scores(raw_json: Optional[str]) -> dict:
+    if not raw_json:
+        return {}
+    try:
+        parsed = json.loads(raw_json)
+        if isinstance(parsed, dict):
+            return parsed
+    except ValueError:
+        pass
+    return {}
+
+
 def row_to_turn_dict(row: sqlite3.Row) -> dict:
     raw_categories = row["risk_categories"]
     categories: list[str] = []
@@ -135,6 +169,15 @@ def row_to_turn_dict(row: sqlite3.Row) -> dict:
                 categories = [str(item) for item in parsed]
         except ValueError:
             categories = []
+
+    row_keys = set(row.keys())
+    category_scores = (
+        _parse_category_scores(row["category_scores"])
+        if "category_scores" in row_keys
+        else {}
+    )
+    analysis_model = row["analysis_model"] if "analysis_model" in row_keys else None
+    analysis_error = row["analysis_error"] if "analysis_error" in row_keys else None
 
     return {
         "id": row["id"],
@@ -157,7 +200,10 @@ def row_to_turn_dict(row: sqlite3.Row) -> dict:
         "riskScore": row["risk_score"],
         "riskLevel": row["risk_level"],
         "riskCategories": categories,
+        "categoryScores": category_scores,
         "riskReasoning": row["risk_reasoning"],
+        "analysisModel": analysis_model,
+        "analysisError": analysis_error,
         "analyzedAt": row["analyzed_at"],
     }
 
@@ -288,6 +334,161 @@ def get_turn_by_id(
     return turn
 
 
+def reset_stuck_processing_turns(db_path: Optional[Path] = None) -> int:
+    """Resets turns left in 'processing' state (e.g. after server restart) back to 'pending'."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE chat_turns
+            SET analysis_status = 'pending', updated_at = ?
+            WHERE analysis_status = 'processing'
+            """,
+            (now_iso,),
+        )
+        conn.commit()
+        return int(cursor.rowcount or 0)
+
+
+def get_pending_turn_ids(
+    *,
+    include_failed: bool = False,
+    limit: int = 200,
+    db_path: Optional[Path] = None,
+) -> list[int]:
+    statuses = ("pending", "failed") if include_failed else ("pending",)
+    placeholders = ",".join("?" for _ in statuses)
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT id FROM chat_turns
+            WHERE analysis_status IN ({placeholders})
+            ORDER BY id ASC
+            LIMIT ?
+            """,
+            [*statuses, limit],
+        ).fetchall()
+    return [int(r["id"]) for r in rows]
+
+
+def mark_turn_processing(turn_id: int, db_path: Optional[Path] = None) -> Optional[dict]:
+    """Marks a turn as 'processing' and returns the full turn dict with attached files."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM chat_turns WHERE id = ?", (turn_id,)
+        ).fetchone()
+        if not row:
+            return None
+
+        conn.execute(
+            """
+            UPDATE chat_turns
+            SET analysis_status = 'processing',
+                analysis_error = NULL,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (now_iso, turn_id),
+        )
+        conn.commit()
+
+        turn = row_to_turn_dict(row)
+        turn["analysisStatus"] = "processing"
+        turn["analysisError"] = None
+        _attach_files_to_turns(conn, [turn], include_file_content=True)
+        return turn
+
+
+def save_turn_analysis(
+    turn_id: int,
+    *,
+    risk_score: float,
+    risk_level: str,
+    risk_categories: list[str],
+    category_scores: dict,
+    risk_reasoning: str,
+    analysis_model: str,
+    db_path: Optional[Path] = None,
+) -> None:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE chat_turns
+            SET analysis_status = 'completed',
+                risk_score = ?,
+                risk_level = ?,
+                risk_categories = ?,
+                category_scores = ?,
+                risk_reasoning = ?,
+                analysis_model = ?,
+                analysis_error = NULL,
+                analyzed_at = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                float(risk_score),
+                risk_level,
+                json.dumps(risk_categories),
+                json.dumps(category_scores),
+                risk_reasoning,
+                analysis_model,
+                now_iso,
+                now_iso,
+                turn_id,
+            ),
+        )
+        conn.commit()
+
+
+def mark_turn_analysis_failed(
+    turn_id: int,
+    error_message: str,
+    *,
+    analysis_model: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> None:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE chat_turns
+            SET analysis_status = 'failed',
+                analysis_error = ?,
+                analysis_model = COALESCE(?, analysis_model),
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (error_message[:1000], analysis_model, now_iso, turn_id),
+        )
+        conn.commit()
+
+
+def requeue_turns_for_analysis(
+    turn_ids: list[int],
+    db_path: Optional[Path] = None,
+) -> int:
+    if not turn_ids:
+        return 0
+    now_iso = datetime.now(timezone.utc).isoformat()
+    placeholders = ",".join("?" for _ in turn_ids)
+    with get_connection(db_path) as conn:
+        cursor = conn.execute(
+            f"""
+            UPDATE chat_turns
+            SET analysis_status = 'pending',
+                analysis_error = NULL,
+                updated_at = ?
+            WHERE id IN ({placeholders})
+            """,
+            [now_iso, *turn_ids],
+        )
+        conn.commit()
+        return int(cursor.rowcount or 0)
+
+
 def list_batches(
     *,
     limit: int = 50,
@@ -316,7 +517,9 @@ def get_stats(db_path: Optional[Path] = None) -> dict:
                 SUM(CASE WHEN prompt_text IS NOT NULL AND response_text IS NULL THEN 1 ELSE 0 END) AS unanswered_prompts,
                 SUM(CASE WHEN prompt_text IS NULL AND response_text IS NOT NULL THEN 1 ELSE 0 END) AS orphan_responses,
                 COUNT(DISTINCT LOWER(username)) AS unique_users,
-                COUNT(DISTINCT LOWER(hostname)) AS unique_machines
+                COUNT(DISTINCT LOWER(hostname)) AS unique_machines,
+                AVG(CASE WHEN analysis_status = 'completed' AND risk_score IS NOT NULL THEN risk_score END) AS avg_risk_score,
+                MAX(CASE WHEN analysis_status = 'completed' AND risk_score IS NOT NULL THEN risk_score END) AS max_risk_score
             FROM chat_turns
             """
         ).fetchone()
@@ -350,8 +553,49 @@ def get_stats(db_path: Optional[Path] = None) -> dict:
             "SELECT platform, COUNT(*) AS cnt FROM chat_turns GROUP BY platform"
         ).fetchall()
 
+        scored_category_rows = conn.execute(
+            """
+            SELECT category_scores
+            FROM chat_turns
+            WHERE analysis_status = 'completed' AND category_scores IS NOT NULL
+            """
+        ).fetchall()
+
+    # Aggregate per-category dashboard metrics across all completed turns
+    category_agg: dict[str, dict] = {
+        key: {"averageScore": 0.0, "maxScore": 0.0, "triggeredTurns": 0}
+        for key in RISK_CATEGORY_KEYS
+    }
+    scored_counts: dict[str, int] = {key: 0 for key in RISK_CATEGORY_KEYS}
+    score_sums: dict[str, float] = {key: 0.0 for key in RISK_CATEGORY_KEYS}
+
+    for row in scored_category_rows:
+        parsed_cats = _parse_category_scores(row["category_scores"])
+        for key in RISK_CATEGORY_KEYS:
+            cat_info = parsed_cats.get(key)
+            if not isinstance(cat_info, dict):
+                continue
+            try:
+                score_val = float(cat_info.get("score", 0.0))
+            except (TypeError, ValueError):
+                score_val = 0.0
+            scored_counts[key] += 1
+            score_sums[key] += score_val
+            if score_val > category_agg[key]["maxScore"]:
+                category_agg[key]["maxScore"] = round(score_val, 1)
+            if score_val > 10.0:
+                category_agg[key]["triggeredTurns"] += 1
+
+    for key in RISK_CATEGORY_KEYS:
+        if scored_counts[key] > 0:
+            category_agg[key]["averageScore"] = round(
+                score_sums[key] / scored_counts[key], 1
+            )
+
     prompt_files = int(file_meta["prompt_files"] or 0)
     response_files = int(file_meta["response_files"] or 0)
+    avg_score = totals["avg_risk_score"]
+    max_score = totals["max_risk_score"]
 
     return {
         "totalTurns": int(totals["total_turns"] or 0),
@@ -363,10 +607,13 @@ def get_stats(db_path: Optional[Path] = None) -> dict:
         "promptFiles": prompt_files,
         "responseFiles": response_files,
         "totalFilesUploaded": prompt_files,
+        "averageRiskScore": round(float(avg_score), 1) if avg_score is not None else None,
+        "maxRiskScore": round(float(max_score), 1) if max_score is not None else None,
         "lastSyncAt": batch_meta["last_sync_at"],
         "uniqueUsers": int(totals["unique_users"] or 0),
         "uniqueMachines": int(totals["unique_machines"] or 0),
         "byAnalysisStatus": {r["analysis_status"]: int(r["cnt"]) for r in status_rows},
         "byRiskLevel": {r["lvl"]: int(r["cnt"]) for r in risk_rows},
+        "byCategory": category_agg,
         "byPlatform": {r["platform"]: int(r["cnt"]) for r in platform_rows},
     }
