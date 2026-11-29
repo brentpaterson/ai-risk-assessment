@@ -24,6 +24,10 @@
       </div>
 
       <div class="topbar-actions">
+        <select id="scope-user-select" class="input-control scope-select" aria-label="Scope dashboard to a user">
+          <option value="">All Users (Organization)</option>
+        </select>
+
         <div id="llm-status-pill" class="status-pill status-loading" title="Checking local Ollama status...">
           <span class="status-dot"></span>
           <span id="llm-status-text">Checking Ollama…</span>
@@ -52,13 +56,24 @@
     <!-- Toast Banner -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+    <!-- Active User Scope Banner -->
+    <div id="user-scope-banner" class="scope-banner hidden">
+      <div>
+        <strong id="scope-banner-title">Viewing User</strong>
+        <span id="scope-banner-sub" class="muted small"></span>
+      </div>
+      <button id="btn-reset-user-scope" class="btn btn-secondary btn-sm" type="button">
+        ← Back to Organization Overview
+      </button>
+    </div>
+
     <!-- Hero Section: Overall Gauge + 4 Proposal Risk Categories -->
     <section class="hero-grid" aria-label="Risk Overview">
       <article class="card gauge-card">
         <div class="card-header">
           <div>
-            <h2>Overall Organization Risk</h2>
-            <p class="muted">Mean LLM risk score across evaluated AI turns</p>
+            <h2 id="overall-gauge-title">Overall Organization Risk</h2>
+            <p id="overall-gauge-sub" class="muted">Mean LLM risk score across evaluated AI turns</p>
           </div>
           <span id="overall-level-badge" class="risk-pill level-unscored">Unscored</span>
         </div>
@@ -157,12 +172,27 @@
       <div id="dist-legend" class="dist-legend"></div>
     </section>
 
-    <!-- Main Data Workspace: Turns & Sync Batches Tabs -->
+    <!-- Highest-Risk Users Spotlight (Organization View) -->
+    <section id="users-spotlight-section" class="card spotlight-card hidden" aria-label="Highest-Risk Users">
+      <div class="dist-header">
+        <div>
+          <h3>Risk by User — Highest-Risk Employees</h3>
+          <span class="muted small">Ranked by Critical/High alerts and peak turn score · click a user to inspect their full risk profile</span>
+        </div>
+        <button id="btn-view-all-users" class="btn btn-ghost btn-sm" type="button">View All Users →</button>
+      </div>
+      <div id="users-spotlight-grid" class="spotlight-grid"></div>
+    </section>
+
+    <!-- Main Data Workspace: Turns, Users, & Sync Batches Tabs -->
     <section class="card workspace-card">
       <div class="workspace-tabs">
         <div class="tab-buttons" role="tablist">
           <button id="tab-btn-turns" class="tab-btn active" role="tab" aria-selected="true" type="button">
             Conversation Turns
+          </button>
+          <button id="tab-btn-users" class="tab-btn" role="tab" aria-selected="false" type="button">
+            Users &amp; Risk
           </button>
           <button id="tab-btn-batches" class="tab-btn" role="tab" aria-selected="false" type="button">
             6am / 6pm Sync Batches
@@ -236,6 +266,31 @@
             <button id="btn-prev-page" class="btn btn-secondary btn-sm" type="button" disabled>Previous</button>
             <button id="btn-next-page" class="btn btn-secondary btn-sm" type="button" disabled>Next</button>
           </div>
+        </div>
+      </div>
+
+      <!-- Panel: Users & Risk Breakdown -->
+      <div id="panel-users" class="tab-panel hidden">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 140px;">Peak Risk</th>
+                <th style="width: 190px;">Employee / Machines</th>
+                <th style="width: 110px;">Avg Score</th>
+                <th style="width: 185px;">Alert Breakdown</th>
+                <th>Top Triggered Categories</th>
+                <th style="width: 110px;">Turns / Files</th>
+                <th style="width: 145px;">Last Active</th>
+                <th style="width: 110px;"></th>
+              </tr>
+            </thead>
+            <tbody id="users-tbody">
+              <tr>
+                <td colspan="8" class="empty-cell">Loading user risk breakdown…</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
 

@@ -50,6 +50,8 @@
     activeTab: "turns",
     page: 0,
     totalTurns: 0,
+    selectedUser: "",
+    users: [],
     filters: {
       search: "",
       riskLevel: "",
@@ -152,6 +154,13 @@
     const peak = stats.maxRiskScore;
     const level = scoreToLevel(avg);
     const color = LEVEL_COLORS[level] || LEVEL_COLORS.unscored;
+
+    $("overall-gauge-title").textContent = state.selectedUser
+      ? `${state.selectedUser} — Risk Profile`
+      : "Overall Organization Risk";
+    $("overall-gauge-sub").textContent = state.selectedUser
+      ? `Mean LLM risk score across ${state.selectedUser}'s evaluated AI turns`
+      : "Mean LLM risk score across evaluated AI turns";
 
     const arc = $("gauge-arc");
     const pct = avg === null || avg === undefined ? 0 : Math.max(0, Math.min(100, Number(avg))) / 100;
@@ -367,7 +376,11 @@
             <tr class="clickable-row" data-turn-id="${turn.id}">
               <td>${renderTurnRiskCell(turn)}</td>
               <td>
-                <div class="cell-primary">${escapeHtml(turn.username)}</div>
+                <div class="cell-primary">
+                  <button class="user-link-btn" type="button" data-scope-user="${escapeHtml(turn.username)}" title="View risk profile for ${escapeHtml(turn.username)}">
+                    ${escapeHtml(turn.username)}
+                  </button>
+                </div>
                 <div class="cell-sub">${escapeHtml(turn.hostname)}</div>
               </td>
               <td>
@@ -389,6 +402,14 @@
         })
         .join("");
 
+      tbody.querySelectorAll(".user-link-btn").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const uname = btn.getAttribute("data-scope-user");
+          if (uname) setUserScope(uname, true);
+        });
+      });
+
       tbody.querySelectorAll("tr.clickable-row").forEach((row) => {
         row.addEventListener("click", () => {
           const turnId = Number(row.getAttribute("data-turn-id"));
@@ -401,6 +422,170 @@
     $("pagination-info").textContent = `Page ${state.page + 1} of ${totalPages}`;
     $("btn-prev-page").disabled = state.page <= 0;
     $("btn-next-page").disabled = (state.page + 1) * PAGE_SIZE >= state.totalTurns;
+  }
+
+  function setUserScope(username, switchToTurns = true) {
+    state.selectedUser = username || "";
+    $("scope-user-select").value = state.selectedUser;
+    state.page = 0;
+
+    const banner = $("user-scope-banner");
+    if (state.selectedUser) {
+      const userObj = state.users.find(
+        (u) => u.username.toLowerCase() === state.selectedUser.toLowerCase()
+      );
+      const hostsText =
+        userObj && userObj.hostnames?.length > 0
+          ? `Machines: ${userObj.hostnames.join(", ")}`
+          : "Scoped to user";
+      $("scope-banner-title").textContent = `User Scope: ${state.selectedUser}`;
+      $("scope-banner-sub").textContent = `${hostsText} — Overall Gauge, Categories, KPIs, and Turns are filtered to this employee.`;
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+
+    if (switchToTurns && state.activeTab === "users") {
+      switchTab("turns");
+    } else {
+      refreshAll();
+    }
+  }
+
+  function renderUserControlsAndBreakdown(users) {
+    state.users = Array.isArray(users) ? users : [];
+
+    // 1. Update topbar scope selector
+    const select = $("scope-user-select");
+    const prevValue = state.selectedUser;
+    const optionsHtml = [
+      `<option value="">All Users (Organization · ${state.users.length})</option>`,
+      ...state.users.map((u) => {
+        const peakText =
+          u.maxRiskScore !== null && u.maxRiskScore !== undefined
+            ? `Peak ${Math.round(u.maxRiskScore)} · ${u.riskLevel.toUpperCase()}`
+            : "Unscored";
+        return `<option value="${escapeHtml(u.username)}">${escapeHtml(u.username)} (${escapeHtml(peakText)})</option>`;
+      })
+    ].join("");
+    select.innerHTML = optionsHtml;
+    select.value = prevValue;
+
+    // 2. Render Highest-Risk Users spotlight in Organization View
+    const spotlightSection = $("users-spotlight-section");
+    const spotlightGrid = $("users-spotlight-grid");
+    if (state.selectedUser || state.users.length === 0) {
+      spotlightSection.classList.add("hidden");
+    } else {
+      spotlightSection.classList.remove("hidden");
+      const topUsers = state.users.slice(0, 4);
+      spotlightGrid.innerHTML = topUsers
+        .map((u) => {
+          const lvl = u.riskLevel || "unscored";
+          const peakLabel =
+            u.maxRiskScore !== null && u.maxRiskScore !== undefined
+              ? `Peak ${Math.round(u.maxRiskScore)} · ${lvl}`
+              : "Unscored";
+          const avgLabel =
+            u.averageRiskScore !== null && u.averageRiskScore !== undefined
+              ? Math.round(u.averageRiskScore)
+              : "--";
+          const catTags =
+            u.topCategories?.length > 0
+              ? u.topCategories
+                  .slice(0, 3)
+                  .map((c) => `<span class="cat-tag">${escapeHtml(categoryShortName(c))}</span>`)
+                  .join(" ")
+              : `<span class="muted small">No flagged categories</span>`;
+
+          return `
+            <article class="user-spot-card" data-username="${escapeHtml(u.username)}" tabindex="0" role="button">
+              <div class="user-spot-head">
+                <div>
+                  <div class="user-spot-name">${escapeHtml(u.username)}</div>
+                  <div class="user-spot-host">${escapeHtml((u.hostnames || []).join(", ") || "—")}</div>
+                </div>
+                <span class="risk-pill level-${lvl}">${escapeHtml(peakLabel)}</span>
+              </div>
+              <div class="user-spot-meta">
+                <span>Avg: <strong>${avgLabel}</strong> · Turns: <strong>${u.totalTurns}</strong></span>
+                <span><strong class="${u.criticalCount + u.highCount > 0 ? "text-danger" : ""}">${u.criticalCount}C / ${u.highCount}H</strong></span>
+              </div>
+              <div class="chip-row" style="margin-top: 0;">${catTags}</div>
+            </article>
+          `;
+        })
+        .join("");
+
+      spotlightGrid.querySelectorAll(".user-spot-card").forEach((card) => {
+        const pick = () => setUserScope(card.getAttribute("data-username"), true);
+        card.addEventListener("click", pick);
+        card.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            pick();
+          }
+        });
+      });
+    }
+
+    // 3. Render full Users & Risk table
+    const tbody = $("users-tbody");
+    if (state.users.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">No users recorded yet.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = state.users
+      .map((u) => {
+        const lvl = u.riskLevel || "unscored";
+        const peakLabel =
+          u.maxRiskScore !== null && u.maxRiskScore !== undefined
+            ? `${Math.round(u.maxRiskScore)} · ${lvl}`
+            : "Unscored";
+        const avgLabel =
+          u.averageRiskScore !== null && u.averageRiskScore !== undefined
+            ? `${Math.round(u.averageRiskScore)} / 100`
+            : "—";
+        const catTags =
+          u.topCategories?.length > 0
+            ? u.topCategories.map((c) => `<span class="cat-tag">${escapeHtml(categoryShortName(c))}</span>`).join(" ")
+            : `<span class="muted small">—</span>`;
+
+        return `
+          <tr class="clickable-row" data-username="${escapeHtml(u.username)}">
+            <td><span class="risk-pill level-${lvl}">${escapeHtml(peakLabel)}</span></td>
+            <td>
+              <div class="cell-primary">${escapeHtml(u.username)}${u.userDomain ? ` <span class="muted small">(${escapeHtml(u.userDomain)})</span>` : ""}</div>
+              <div class="cell-sub">${escapeHtml((u.hostnames || []).join(", ") || "—")}</div>
+            </td>
+            <td class="cell-primary">${avgLabel}</td>
+            <td>
+              <span class="${u.criticalCount > 0 ? "text-danger" : "muted"}"><strong>${u.criticalCount}</strong> Crit</span> ·
+              <span><strong>${u.highCount}</strong> High</span> ·
+              <span class="muted">${u.mediumCount} Med</span>
+            </td>
+            <td><div class="chip-row" style="margin-top: 0;">${catTags}</div></td>
+            <td>
+              <div class="cell-primary">${u.totalTurns} turn${u.totalTurns === 1 ? "" : "s"}</div>
+              <div class="cell-sub">${u.fileCount} file${u.fileCount === 1 ? "" : "s"}</div>
+            </td>
+            <td>${escapeHtml(formatTimestamp(u.lastActiveAt))}</td>
+            <td>
+              <button class="btn btn-secondary btn-sm btn-inspect-user" type="button" data-username="${escapeHtml(u.username)}">
+                Inspect →
+              </button>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    tbody.querySelectorAll("tr.clickable-row").forEach((row) => {
+      row.addEventListener("click", () => {
+        setUserScope(row.getAttribute("data-username"), true);
+      });
+    });
   }
 
   function renderBatchesTable(batches) {
@@ -604,11 +789,16 @@
   // Data loading
   async function loadStatsAndStatus() {
     try {
-      const [stats, llmStatus] = await Promise.all([
-        apiJson("/api/stats"),
-        apiJson("/api/llm/status")
+      const statsQuery = state.selectedUser
+        ? `/api/stats?username=${encodeURIComponent(state.selectedUser)}`
+        : "/api/stats";
+      const [stats, llmStatus, users] = await Promise.all([
+        apiJson(statsQuery),
+        apiJson("/api/llm/status"),
+        apiJson("/api/users")
       ]);
       renderLlmStatus(llmStatus);
+      renderUserControlsAndBreakdown(users);
       renderOverallGauge(stats);
       renderCategoryCards(stats);
       renderKpisAndDistribution(stats);
@@ -623,6 +813,7 @@
     params.set("limit", String(PAGE_SIZE));
     params.set("offset", String(state.page * PAGE_SIZE));
 
+    if (state.selectedUser) params.set("username", state.selectedUser);
     if (state.filters.search) params.set("search", state.filters.search);
     if (state.filters.riskLevel) params.set("risk_level", state.filters.riskLevel);
     if (state.filters.category) params.set("category", state.filters.category);
@@ -650,7 +841,7 @@
     await loadStatsAndStatus();
     if (state.activeTab === "turns") {
       await loadTurns();
-    } else {
+    } else if (state.activeTab === "batches") {
       await loadBatches();
     }
   }
@@ -665,16 +856,27 @@
   function switchTab(tabName) {
     state.activeTab = tabName;
     const isTurns = tabName === "turns";
+    const isUsers = tabName === "users";
+    const isBatches = tabName === "batches";
+
     $("tab-btn-turns").classList.toggle("active", isTurns);
     $("tab-btn-turns").setAttribute("aria-selected", String(isTurns));
-    $("tab-btn-batches").classList.toggle("active", !isTurns);
-    $("tab-btn-batches").setAttribute("aria-selected", String(!isTurns));
+    $("tab-btn-users").classList.toggle("active", isUsers);
+    $("tab-btn-users").setAttribute("aria-selected", String(isUsers));
+    $("tab-btn-batches").classList.toggle("active", isBatches);
+    $("tab-btn-batches").setAttribute("aria-selected", String(isBatches));
+
     $("panel-turns").classList.toggle("hidden", !isTurns);
-    $("panel-batches").classList.toggle("hidden", isTurns);
+    $("panel-users").classList.toggle("hidden", !isUsers);
+    $("panel-batches").classList.toggle("hidden", !isBatches);
 
     if (isTurns) {
       loadTurns();
+    } else if (isUsers) {
+      $("turns-count-meta").textContent = `${state.users.length} monitored user${state.users.length === 1 ? "" : "s"}`;
+      loadStatsAndStatus();
     } else {
+      $("turns-count-meta").textContent = "Recent 6am / 6pm sync batches";
       loadBatches();
     }
   }
@@ -726,7 +928,16 @@
       }
     });
 
+    $("scope-user-select").addEventListener("change", (e) => {
+      setUserScope(e.target.value, false);
+    });
+    $("btn-reset-user-scope").addEventListener("click", () => {
+      setUserScope("", false);
+    });
+    $("btn-view-all-users").addEventListener("click", () => switchTab("users"));
+
     $("tab-btn-turns").addEventListener("click", () => switchTab("turns"));
+    $("tab-btn-users").addEventListener("click", () => switchTab("users"));
     $("tab-btn-batches").addEventListener("click", () => switchTab("batches"));
 
     $("filter-search").addEventListener("input", (e) => {

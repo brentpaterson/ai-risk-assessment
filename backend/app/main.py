@@ -27,6 +27,7 @@ from .database import (
     init_db,
     list_batches,
     list_turns,
+    list_user_risk_summaries,
     requeue_turns_for_analysis,
 )
 from .pairing import ingest_batch
@@ -46,6 +47,7 @@ from .schemas import (
     PublicKeyOut,
     SyncBatchOut,
     TurnListOut,
+    UserRiskSummaryOut,
 )
 
 DASHBOARD_DIR = BACKEND_ROOT.parent / "dashboard"
@@ -244,9 +246,17 @@ def get_sync_batches(
     return list_batches(limit=limit, offset=offset)
 
 
+@app.get("/api/users", response_model=list[UserRiskSummaryOut])
+def get_user_risk_breakdown() -> list[dict]:
+    return list_user_risk_summaries()
+
+
 @app.get("/api/stats")
-def get_summary_stats() -> dict:
-    return get_stats()
+def get_summary_stats(
+    username: Optional[str] = Query(default=None),
+    hostname: Optional[str] = Query(default=None),
+) -> dict:
+    return get_stats(username=username, hostname=hostname)
 
 
 if DASHBOARD_DIR.exists():

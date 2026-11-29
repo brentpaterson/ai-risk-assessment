@@ -538,10 +538,195 @@ def list_batches(
     return [row_to_batch_dict(r) for r in rows]
 
 
-def get_stats(db_path: Optional[Path] = None) -> dict:
+def _score_to_risk_level(score: Optional[float]) -> str:
+    if score is None:
+        return "unscored"
+    val = float(score)
+    if val <= 10.0:
+        return "none"
+    if val <= 30.0:
+        return "low"
+    if val <= 60.0:
+        return "medium"
+    if val <= 85.0:
+        return "high"
+    return "critical"
+
+
+def list_user_risk_summaries(db_path: Optional[Path] = None) -> list[dict]:
+    """Aggregates risk metrics per employee, sorted highest-risk first."""
+    with get_connection(db_path) as conn:
+        turn_rows = conn.execute(
+            """
+            SELECT
+                id,
+                username,
+                user_domain,
+                hostname,
+                analysis_status,
+                risk_score,
+                risk_level,
+                risk_categories,
+                COALESCE(prompt_timestamp, created_at) AS activity_at
+            FROM chat_turns
+            ORDER BY id DESC
+            """
+        ).fetchall()
+
+        file_counts_rows = conn.execute(
+            """
+            SELECT LOWER(ct.username) AS uname_key, COUNT(tf.id) AS file_cnt
+            FROM turn_files tf
+            JOIN chat_turns ct ON ct.id = tf.turn_id
+            GROUP BY LOWER(ct.username)
+            """
+        ).fetchall()
+
+    file_counts = {r["uname_key"]: int(r["file_cnt"] or 0) for r in file_counts_rows}
+    users: dict[str, dict] = {}
+
+    for row in turn_rows:
+        uname = str(row["username"] or "unknown").strip() or "unknown"
+        key = uname.lower()
+        entry = users.get(key)
+        if entry is None:
+            entry = {
+                "username": uname,
+                "userDomain": str(row["user_domain"] or ""),
+                "hostnames_set": [],
+                "totalTurns": 0,
+                "evaluatedTurns": 0,
+                "scoreSum": 0.0,
+                "maxRiskScore": None,
+                "criticalCount": 0,
+                "highCount": 0,
+                "mediumCount": 0,
+                "lowCount": 0,
+                "noneCount": 0,
+                "unscoredCount": 0,
+                "categoryCounts": {},
+                "lastActiveAt": row["activity_at"],
+            }
+            users[key] = entry
+
+        entry["totalTurns"] += 1
+        host = str(row["hostname"] or "").strip()
+        if host and host not in entry["hostnames_set"]:
+            entry["hostnames_set"].append(host)
+        if not entry["userDomain"] and row["user_domain"]:
+            entry["userDomain"] = str(row["user_domain"])
+
+        if row["activity_at"] and (
+            not entry["lastActiveAt"] or str(row["activity_at"]) > str(entry["lastActiveAt"])
+        ):
+            entry["lastActiveAt"] = row["activity_at"]
+
+        if row["analysis_status"] == "completed" and row["risk_score"] is not None:
+            score = float(row["risk_score"])
+            entry["evaluatedTurns"] += 1
+            entry["scoreSum"] += score
+            if entry["maxRiskScore"] is None or score > entry["maxRiskScore"]:
+                entry["maxRiskScore"] = score
+
+            lvl = str(row["risk_level"] or _score_to_risk_level(score)).lower()
+            if lvl == "critical":
+                entry["criticalCount"] += 1
+            elif lvl == "high":
+                entry["highCount"] += 1
+            elif lvl == "medium":
+                entry["mediumCount"] += 1
+            elif lvl == "low":
+                entry["lowCount"] += 1
+            else:
+                entry["noneCount"] += 1
+        else:
+            entry["unscoredCount"] += 1
+
+        raw_cats = row["risk_categories"]
+        if raw_cats:
+            try:
+                parsed_cats = json.loads(raw_cats)
+                if isinstance(parsed_cats, list):
+                    for c in parsed_cats:
+                        cs = str(c)
+                        entry["categoryCounts"][cs] = entry["categoryCounts"].get(cs, 0) + 1
+            except ValueError:
+                pass
+
+    results: list[dict] = []
+    for key, u in users.items():
+        avg_score = (
+            round(u["scoreSum"] / u["evaluatedTurns"], 1)
+            if u["evaluatedTurns"] > 0
+            else None
+        )
+        max_score = round(u["maxRiskScore"], 1) if u["maxRiskScore"] is not None else None
+        top_cats = [
+            cat
+            for cat, _ in sorted(
+                u["categoryCounts"].items(), key=lambda item: (-item[1], item[0])
+            )
+        ]
+
+        results.append(
+            {
+                "username": u["username"],
+                "userDomain": u["userDomain"],
+                "hostnames": u["hostnames_set"],
+                "totalTurns": u["totalTurns"],
+                "evaluatedTurns": u["evaluatedTurns"],
+                "averageRiskScore": avg_score,
+                "maxRiskScore": max_score,
+                "riskLevel": _score_to_risk_level(max_score),
+                "criticalCount": u["criticalCount"],
+                "highCount": u["highCount"],
+                "mediumCount": u["mediumCount"],
+                "lowCount": u["lowCount"],
+                "noneCount": u["noneCount"],
+                "unscoredCount": u["unscoredCount"],
+                "fileCount": file_counts.get(key, 0),
+                "topCategories": top_cats,
+                "lastActiveAt": u["lastActiveAt"],
+            }
+        )
+
+    results.sort(
+        key=lambda item: (
+            -item["criticalCount"],
+            -item["highCount"],
+            -(item["maxRiskScore"] if item["maxRiskScore"] is not None else -1.0),
+            -(item["averageRiskScore"] if item["averageRiskScore"] is not None else -1.0),
+            -item["totalTurns"],
+            item["username"].lower(),
+        )
+    )
+    return results
+
+
+def get_stats(
+    *,
+    username: Optional[str] = None,
+    hostname: Optional[str] = None,
+    db_path: Optional[Path] = None,
+) -> dict:
+    clauses: list[str] = []
+    ct_clauses: list[str] = []
+    params: list[object] = []
+    if username:
+        clauses.append("LOWER(username) = LOWER(?)")
+        ct_clauses.append("LOWER(ct.username) = LOWER(?)")
+        params.append(username.strip())
+    if hostname:
+        clauses.append("LOWER(hostname) = LOWER(?)")
+        ct_clauses.append("LOWER(ct.hostname) = LOWER(?)")
+        params.append(hostname.strip())
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    and_where_sql = f"AND {' AND '.join(clauses)}" if clauses else ""
+
     with get_connection(db_path) as conn:
         totals = conn.execute(
-            """
+            f"""
             SELECT
                 COUNT(*) AS total_turns,
                 SUM(CASE WHEN prompt_text IS NOT NULL AND response_text IS NOT NULL THEN 1 ELSE 0 END) AS paired_turns,
@@ -552,44 +737,67 @@ def get_stats(db_path: Optional[Path] = None) -> dict:
                 AVG(CASE WHEN analysis_status = 'completed' AND risk_score IS NOT NULL THEN risk_score END) AS avg_risk_score,
                 MAX(CASE WHEN analysis_status = 'completed' AND risk_score IS NOT NULL THEN risk_score END) AS max_risk_score
             FROM chat_turns
-            """
+            {where_sql}
+            """,
+            params,
         ).fetchone()
 
         batch_meta = conn.execute(
-            """
+            f"""
             SELECT COUNT(*) AS total_batches, MAX(received_at) AS last_sync_at
             FROM sync_batches
-            """
+            {where_sql}
+            """,
+            params,
         ).fetchone()
 
-        file_meta = conn.execute(
-            """
-            SELECT
-                COUNT(*) AS total_files,
-                SUM(CASE WHEN direction = 'prompt' THEN 1 ELSE 0 END) AS prompt_files,
-                SUM(CASE WHEN direction = 'response' THEN 1 ELSE 0 END) AS response_files
-            FROM turn_files
-            """
-        ).fetchone()
+        if clauses:
+            file_meta = conn.execute(
+                f"""
+                SELECT
+                    COUNT(*) AS total_files,
+                    SUM(CASE WHEN tf.direction = 'prompt' THEN 1 ELSE 0 END) AS prompt_files,
+                    SUM(CASE WHEN tf.direction = 'response' THEN 1 ELSE 0 END) AS response_files
+                FROM turn_files tf
+                JOIN chat_turns ct ON ct.id = tf.turn_id
+                WHERE {' AND '.join(ct_clauses)}
+                """,
+                params,
+            ).fetchone()
+        else:
+            file_meta = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_files,
+                    SUM(CASE WHEN direction = 'prompt' THEN 1 ELSE 0 END) AS prompt_files,
+                    SUM(CASE WHEN direction = 'response' THEN 1 ELSE 0 END) AS response_files
+                FROM turn_files
+                """
+            ).fetchone()
 
         status_rows = conn.execute(
-            "SELECT analysis_status, COUNT(*) AS cnt FROM chat_turns GROUP BY analysis_status"
+            f"SELECT analysis_status, COUNT(*) AS cnt FROM chat_turns {where_sql} GROUP BY analysis_status",
+            params,
         ).fetchall()
 
         risk_rows = conn.execute(
-            "SELECT COALESCE(risk_level, 'unscored') AS lvl, COUNT(*) AS cnt FROM chat_turns GROUP BY lvl"
+            f"SELECT COALESCE(risk_level, 'unscored') AS lvl, COUNT(*) AS cnt FROM chat_turns {where_sql} GROUP BY lvl",
+            params,
         ).fetchall()
 
         platform_rows = conn.execute(
-            "SELECT platform, COUNT(*) AS cnt FROM chat_turns GROUP BY platform"
+            f"SELECT platform, COUNT(*) AS cnt FROM chat_turns {where_sql} GROUP BY platform",
+            params,
         ).fetchall()
 
         scored_category_rows = conn.execute(
-            """
+            f"""
             SELECT category_scores
             FROM chat_turns
             WHERE analysis_status = 'completed' AND category_scores IS NOT NULL
-            """
+            {and_where_sql}
+            """,
+            params,
         ).fetchall()
 
     # Aggregate per-category dashboard metrics across all completed turns

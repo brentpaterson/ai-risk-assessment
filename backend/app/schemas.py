@@ -155,3 +155,23 @@ class AnalyzeTriggerOut(BaseModel):
     ok: bool = True
     queuedCount: int
     turnIds: list[int] = Field(default_factory=list)
+
+
+class UserRiskSummaryOut(BaseModel):
+    username: str
+    userDomain: str = ""
+    hostnames: list[str] = Field(default_factory=list)
+    totalTurns: int
+    evaluatedTurns: int
+    averageRiskScore: Optional[float] = None
+    maxRiskScore: Optional[float] = None
+    riskLevel: str = "unscored"
+    criticalCount: int = 0
+    highCount: int = 0
+    mediumCount: int = 0
+    lowCount: int = 0
+    noneCount: int = 0
+    unscoredCount: int = 0
+    fileCount: int = 0
+    topCategories: list[str] = Field(default_factory=list)
+    lastActiveAt: Optional[str] = None
