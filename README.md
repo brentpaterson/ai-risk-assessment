@@ -22,7 +22,7 @@ ai-risk-assessment/
 1. **Prompt, File, & Response Capture (`extension/`)**: Captures outbound user prompts, user-uploaded prompt files, inbound AI responses, and downloadable AI-generated response files (filenames + UTF-8 text or Base64 contents up to 5 MB/file). Network/WebSocket stream interception is used as the primary source, falling back to DOM capture only when network interception is unavailable (never logging both for the same turn).
 2. **Silent Single-File Logging (`client-agent/`)**: The extension sends each captured prompt or response via Chrome Native Messaging (`com.airisk.logger`) to a windowless Windows binary (`airisk-writer.exe`), which appends it as a JSON line to `%LocalAppData%\AIRiskAssessment\pending_logs.jsonl` with zero popups or user interruption.
 3. **Scheduled Batch Sync (6:00 AM / 6:00 PM)**: A windowless scheduled Windows task (`AIRiskAssessmentLogSync` running `airisk-uploader.exe`) wakes at 6am and 6pm (or on next boot/wake if the machine was off/asleep), atomically claims `pending_logs.jsonl`, posts the batch with machine/user attribution to the configured backend URL, and deletes the batch once confirmed (`200 OK`)—keeping logs queued if offline.
-4. **Turn Pairing, Local LLM Risk Scoring, & Dashboard (`backend/`, `dashboard/`)**: The FastAPI + SQLite backend ingests batches, pairs each prompt with its response (`chat_turns`) and prompt/response files (`turn_files`), and scores each turn locally via **Ollama** (`gemma2:9b`) guided by `backend/skills/risk-assessment/SKILL.md` across all 4 risk categories *(dashboard UI upcoming)*.
+4. **Turn Pairing, Local LLM Risk Scoring, & Dashboard (`backend/`, `dashboard/`)**: The FastAPI + SQLite backend ingests batches, pairs each prompt with its response (`chat_turns`) and prompt/response files (`turn_files`), scores each turn locally via **Ollama** (`gemma2:9b`) guided by `backend/skills/risk-assessment/SKILL.md` across all 4 risk categories, and serves the interactive risk dashboard at `http://localhost:8000/`.
 
 ---
 
@@ -42,13 +42,13 @@ This compiles `airisk-writer.exe` and `airisk-uploader.exe` using Windows' built
 2. Click **Load unpacked** and select the `extension/` folder (if previously loaded before the static `key` was added to `manifest.json`, remove the old entry and load it once so the pinned Extension ID `okcjejlmgffpepbaeipbfgjibnghgfnl` takes effect).
 3. Prompts and responses will automatically append to `%LocalAppData%\AIRiskAssessment\pending_logs.jsonl`.
 
-### 3. Run the Local LLM (Ollama) & Backend Server
+### 3. Run the Local LLM (Ollama), Backend, & Dashboard
 ```powershell
 ollama pull gemma2:9b
 uv sync --directory backend
 uv run --directory backend uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
-Interactive API docs and ingested turns can be inspected at `http://localhost:8000/docs` (check Ollama readiness at `http://localhost:8000/api/llm/status`).
+Open the **Risk Dashboard** at `http://localhost:8000` (API docs at `http://localhost:8000/docs`, Ollama health at `http://localhost:8000/api/llm/status`).
 
 ---
 

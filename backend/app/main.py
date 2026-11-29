@@ -1,17 +1,22 @@
-"""FastAPI application entry point for the AI Risk Assessment backend."""
+"""FastAPI application entry point for the AI Risk Assessment backend & dashboard."""
 
+import base64
+import re
 from contextlib import asynccontextmanager
 from typing import Optional
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 
-from .config import HOST, PORT
+from .config import BACKEND_ROOT, HOST, PORT
 from .database import (
     get_pending_turn_ids,
     get_stats,
     get_turn_by_id,
+    get_turn_file_by_id,
     init_db,
     list_batches,
     list_turns,
@@ -35,6 +40,8 @@ from .schemas import (
     TurnListOut,
 )
 
+DASHBOARD_DIR = BACKEND_ROOT.parent / "dashboard"
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -48,8 +55,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="AI Risk Assessment Backend",
-    version="0.2.0",
-    description="Local-network batch ingestion, automatic prompt/response pairing, local Ollama LLM risk scoring, and dashboard API.",
+    version="0.3.0",
+    description="Local-network batch ingestion, automatic prompt/response pairing, local Ollama LLM risk scoring, and risk analytics dashboard.",
     lifespan=lifespan,
 )
 
@@ -84,6 +91,8 @@ def get_turns(
     platform: Optional[str] = Query(default=None),
     analysis_status: Optional[str] = Query(default=None),
     risk_level: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None),
     paired_only: bool = Query(default=False),
     include_file_content: bool = Query(default=True),
     limit: int = Query(default=50, ge=1, le=500),
@@ -95,6 +104,8 @@ def get_turns(
         platform=platform,
         analysis_status=analysis_status,
         risk_level=risk_level,
+        category=category,
+        search=search,
         paired_only=paired_only,
         include_file_content=include_file_content,
         limit=limit,
@@ -117,6 +128,34 @@ def get_single_turn(
     if turn is None:
         raise HTTPException(status_code=404, detail="Turn not found")
     return turn
+
+
+@app.get("/api/turns/{turn_id}/files/{file_id}/download")
+def download_turn_file(turn_id: int, file_id: int) -> Response:
+    file_rec = get_turn_file_by_id(turn_id, file_id)
+    if file_rec is None:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    encoding = (file_rec.get("encoding") or "utf-8").lower()
+    raw_content = file_rec.get("content") or ""
+    if encoding in ("omitted_too_large", "unavailable", "read_error"):
+        raise HTTPException(status_code=404, detail=f"File content not stored ({encoding})")
+
+    if encoding == "base64":
+        try:
+            body = base64.b64decode(raw_content)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail="Stored Base64 content is invalid") from exc
+    else:
+        body = raw_content.encode("utf-8")
+
+    safe_name = re.sub(r'["\\\r\n;]', "_", file_rec.get("filename") or f"file_{file_id}")
+    media_type = file_rec.get("mimeType") or "application/octet-stream"
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
 
 
 @app.post("/api/turns/{turn_id}/analyze", response_model=ChatTurnOut)
@@ -167,6 +206,14 @@ def get_sync_batches(
 @app.get("/api/stats")
 def get_summary_stats() -> dict:
     return get_stats()
+
+
+if DASHBOARD_DIR.exists():
+    app.mount("/dashboard", StaticFiles(directory=str(DASHBOARD_DIR)), name="dashboard")
+
+    @app.get("/", include_in_schema=False)
+    def serve_dashboard_index() -> FileResponse:
+        return FileResponse(str(DASHBOARD_DIR / "index.html"))
 
 
 if __name__ == "__main__":

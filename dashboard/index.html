@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Risk Assessment — Security Dashboard</title>
+  <link rel="stylesheet" href="/dashboard/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3z" />
+            <path d="M12 8v4" />
+            <circle cx="12" cy="15.5" r="0.8" fill="currentColor" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">AI Risk Assessment</h1>
+          <p class="brand-sub">Enterprise AI Chat DLP &amp; Local LLM Risk Console</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="llm-status-pill" class="status-pill status-loading" title="Checking local Ollama status...">
+          <span class="status-dot"></span>
+          <span id="llm-status-text">Checking Ollama…</span>
+        </div>
+
+        <button id="btn-analyze-pending" class="btn btn-primary" type="button" title="Queue all pending and failed turns for local LLM risk analysis">
+          <span>Analyze Pending</span>
+          <span id="pending-badge" class="badge-count hidden">0</span>
+        </button>
+
+        <label class="toggle-auto" title="Automatically refresh dashboard every 10 seconds">
+          <input id="toggle-autorefresh" type="checkbox" checked />
+          <span>Auto 10s</span>
+        </label>
+
+        <button id="btn-refresh" class="btn btn-secondary" type="button">Refresh</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Toast Banner -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Hero Section: Overall Gauge + 4 Proposal Risk Categories -->
+    <section class="hero-grid" aria-label="Risk Overview">
+      <article class="card gauge-card">
+        <div class="card-header">
+          <div>
+            <h2>Overall Organization Risk</h2>
+            <p class="muted">Mean LLM risk score across evaluated AI turns</p>
+          </div>
+          <span id="overall-level-badge" class="risk-pill level-unscored">Unscored</span>
+        </div>
+
+        <div class="gauge-wrap">
+          <svg class="gauge-svg" viewBox="0 0 240 142" role="img" aria-label="Overall Risk Score Gauge">
+            <defs>
+              <linearGradient id="gauge-bg-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#10b981" stop-opacity="0.22" />
+                <stop offset="30%" stop-color="#0ea5e9" stop-opacity="0.22" />
+                <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.22" />
+                <stop offset="80%" stop-color="#f97316" stop-opacity="0.22" />
+                <stop offset="100%" stop-color="#ef4444" stop-opacity="0.26" />
+              </linearGradient>
+            </defs>
+            <!-- Background track arc (radius 92, semicircle length ~289.03) -->
+            <path
+              d="M 28 122 A 92 92 0 0 1 212 122"
+              fill="none"
+              stroke="url(#gauge-bg-grad)"
+              stroke-width="18"
+              stroke-linecap="round"
+            />
+            <!-- Active value arc -->
+            <path
+              id="gauge-arc"
+              d="M 28 122 A 92 92 0 0 1 212 122"
+              fill="none"
+              stroke="#64748b"
+              stroke-width="18"
+              stroke-linecap="round"
+              stroke-dasharray="289.03"
+              stroke-dashoffset="289.03"
+            />
+            <text id="gauge-score-text" x="120" y="96" text-anchor="middle" class="gauge-value">--</text>
+            <text x="120" y="116" text-anchor="middle" class="gauge-label">OUT OF 100</text>
+            <text x="26" y="138" text-anchor="middle" class="gauge-scale">0</text>
+            <text x="120" y="20" text-anchor="middle" class="gauge-scale">50</text>
+            <text x="214" y="138" text-anchor="middle" class="gauge-scale">100</text>
+          </svg>
+        </div>
+
+        <div class="gauge-footer">
+          <div class="gauge-stat">
+            <span class="muted">Peak Turn Score</span>
+            <strong id="peak-score-value">--</strong>
+          </div>
+          <div class="gauge-stat">
+            <span class="muted">Evaluated Turns</span>
+            <strong id="evaluated-count-value">0 / 0</strong>
+          </div>
+        </div>
+      </article>
+
+      <div class="categories-grid" id="categories-grid" aria-label="Risk Categories">
+        <!-- Rendered dynamically for the 4 proposal categories -->
+      </div>
+    </section>
+
+    <!-- KPI Metrics Strip -->
+    <section class="kpi-strip" aria-label="Summary Metrics">
+      <article class="kpi-card">
+        <span class="kpi-label">Total Turns</span>
+        <strong id="kpi-total-turns" class="kpi-value">0</strong>
+        <span id="kpi-paired-sub" class="kpi-sub">0 paired</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">High &amp; Critical</span>
+        <strong id="kpi-high-critical" class="kpi-value text-danger">0</strong>
+        <span id="kpi-high-critical-sub" class="kpi-sub">0 critical · 0 high</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Monitored Endpoints</span>
+        <strong id="kpi-users" class="kpi-value">0</strong>
+        <span id="kpi-machines-sub" class="kpi-sub">0 machines</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Captured Files</span>
+        <strong id="kpi-files" class="kpi-value">0</strong>
+        <span id="kpi-files-sub" class="kpi-sub">0 prompt · 0 response</span>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Last Sync Batch</span>
+        <strong id="kpi-last-sync" class="kpi-value kpi-value-sm">Never</strong>
+        <span id="kpi-batches-sub" class="kpi-sub">0 total batches</span>
+      </article>
+    </section>
+
+    <!-- Risk Distribution Bar -->
+    <section class="card dist-card" aria-label="Risk Level Distribution">
+      <div class="dist-header">
+        <h3>Risk Level Breakdown</h3>
+        <span class="muted small">Click any tier to filter turns</span>
+      </div>
+      <div id="dist-bar" class="dist-bar" role="img" aria-label="Risk tier distribution bar"></div>
+      <div id="dist-legend" class="dist-legend"></div>
+    </section>
+
+    <!-- Main Data Workspace: Turns & Sync Batches Tabs -->
+    <section class="card workspace-card">
+      <div class="workspace-tabs">
+        <div class="tab-buttons" role="tablist">
+          <button id="tab-btn-turns" class="tab-btn active" role="tab" aria-selected="true" type="button">
+            Conversation Turns
+          </button>
+          <button id="tab-btn-batches" class="tab-btn" role="tab" aria-selected="false" type="button">
+            6am / 6pm Sync Batches
+          </button>
+        </div>
+        <div id="turns-count-meta" class="muted small">Showing 0 turns</div>
+      </div>
+
+      <!-- Panel: Conversation Turns -->
+      <div id="panel-turns" class="tab-panel">
+        <div class="filter-bar">
+          <input
+            id="filter-search"
+            class="input-control search-input"
+            type="search"
+            placeholder="Search user, machine, prompt, response, or reasoning…"
+          />
+
+          <select id="filter-risk-level" class="input-control" aria-label="Filter by risk level">
+            <option value="">All Risk Levels</option>
+            <option value="critical">Critical (86–100)</option>
+            <option value="high">High (61–85)</option>
+            <option value="medium">Medium (31–60)</option>
+            <option value="low">Low (11–30)</option>
+            <option value="none">None (0–10)</option>
+            <option value="unscored">Unscored</option>
+          </select>
+
+          <select id="filter-category" class="input-control" aria-label="Filter by risk category">
+            <option value="">All Categories</option>
+            <option value="secrets_and_credentials">Secrets &amp; Credentials</option>
+            <option value="pii_and_compliance">PII, HIPAA, &amp; GDPR</option>
+            <option value="intellectual_property">Intellectual Property</option>
+            <option value="permission_scope">Permission Scope Risk</option>
+          </select>
+
+          <select id="filter-status" class="input-control" aria-label="Filter by analysis status">
+            <option value="">All Statuses</option>
+            <option value="completed">Completed</option>
+            <option value="pending">Pending</option>
+            <option value="processing">Processing</option>
+            <option value="failed">Failed</option>
+          </select>
+
+          <button id="btn-clear-filters" class="btn btn-ghost hidden" type="button">Clear Filters</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 128px;">Risk</th>
+                <th style="width: 170px;">Employee / Machine</th>
+                <th style="width: 130px;">Platform</th>
+                <th>Prompt &amp; Response Preview</th>
+                <th style="width: 210px;">Triggered Categories</th>
+                <th style="width: 145px;">Captured</th>
+              </tr>
+            </thead>
+            <tbody id="turns-tbody">
+              <tr>
+                <td colspan="6" class="empty-cell">Loading conversation turns…</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="pagination-bar">
+          <span id="pagination-info" class="muted small">Page 1</span>
+          <div class="pagination-actions">
+            <button id="btn-prev-page" class="btn btn-secondary btn-sm" type="button" disabled>Previous</button>
+            <button id="btn-next-page" class="btn btn-secondary btn-sm" type="button" disabled>Next</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel: Sync Batches -->
+      <div id="panel-batches" class="tab-panel hidden">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 90px;">Batch #</th>
+                <th>Employee</th>
+                <th>Machine</th>
+                <th style="width: 110px;">Entries</th>
+                <th style="width: 125px;">Turns Created</th>
+                <th style="width: 150px;">Cross-Batch Paired</th>
+                <th style="width: 175px;">Received At</th>
+              </tr>
+            </thead>
+            <tbody id="batches-tbody">
+              <tr>
+                <td colspan="7" class="empty-cell">Loading sync batches…</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Slide-Over Turn Inspector Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="turn-drawer" class="drawer hidden" aria-hidden="true" aria-label="Turn Risk Inspector">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-title-row">
+          <h2 id="drawer-title">Turn #—</h2>
+          <span id="drawer-risk-pill" class="risk-pill level-unscored">Unscored</span>
+        </div>
+        <p id="drawer-subtitle" class="muted small">—</p>
+      </div>
+      <div class="drawer-header-actions">
+        <button id="btn-reanalyze-turn" class="btn btn-primary btn-sm" type="button">Re-analyze Now</button>
+        <button id="btn-close-drawer" class="btn btn-ghost btn-sm" type="button" aria-label="Close Inspector">✕</button>
+      </div>
+    </div>
+
+    <div id="drawer-body" class="drawer-body">
+      <!-- Populated dynamically when a turn row is clicked -->
+    </div>
+  </aside>
+
+  <script src="/dashboard/app.js"></script>
+</body>
+</html>

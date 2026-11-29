@@ -267,6 +267,8 @@ def list_turns(
     platform: Optional[str] = None,
     analysis_status: Optional[str] = None,
     risk_level: Optional[str] = None,
+    category: Optional[str] = None,
+    search: Optional[str] = None,
     paired_only: bool = False,
     include_file_content: bool = True,
     limit: int = 50,
@@ -289,8 +291,20 @@ def list_turns(
         clauses.append("LOWER(analysis_status) = LOWER(?)")
         params.append(analysis_status)
     if risk_level:
-        clauses.append("LOWER(risk_level) = LOWER(?)")
-        params.append(risk_level)
+        if risk_level.strip().lower() == "unscored":
+            clauses.append("risk_level IS NULL")
+        else:
+            clauses.append("LOWER(risk_level) = LOWER(?)")
+            params.append(risk_level)
+    if category:
+        clauses.append("risk_categories LIKE ?")
+        params.append(f'%"{category.strip()}"%')
+    if search:
+        like_term = f"%{search.strip()}%"
+        clauses.append(
+            "(username LIKE ? OR hostname LIKE ? OR COALESCE(prompt_text, '') LIKE ? OR COALESCE(response_text, '') LIKE ? OR COALESCE(risk_reasoning, '') LIKE ?)"
+        )
+        params.extend([like_term, like_term, like_term, like_term, like_term])
     if paired_only:
         clauses.append("prompt_text IS NOT NULL AND response_text IS NOT NULL")
 
@@ -332,6 +346,23 @@ def get_turn_by_id(
         turn = row_to_turn_dict(row)
         _attach_files_to_turns(conn, [turn], include_file_content=include_file_content)
     return turn
+
+
+def get_turn_file_by_id(
+    turn_id: int,
+    file_id: int,
+    db_path: Optional[Path] = None,
+) -> Optional[dict]:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, turn_id, direction, filename, mime_type, size_bytes, encoding, truncated, content, created_at
+            FROM turn_files
+            WHERE turn_id = ? AND id = ?
+            """,
+            (turn_id, file_id),
+        ).fetchone()
+    return row_to_turn_file_dict(row, include_content=True) if row else None
 
 
 def reset_stuck_processing_turns(db_path: Optional[Path] = None) -> int:
