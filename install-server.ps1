@@ -20,12 +20,27 @@ function Test-IsAdmin {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Refresh-SessionPath {
+    $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $env:Path = ($machinePath, $userPath | Where-Object { $_ }) -join ";"
+}
+
 function Find-Executable([string]$CommandName, [string[]]$CandidatePaths) {
     $cmd = Get-Command $CommandName -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
     foreach ($candidate in $CandidatePaths) {
         if ($candidate -and (Test-Path $candidate)) {
             return $candidate
+        }
+    }
+    foreach ($pkgRoot in @(
+        (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages"),
+        "C:\Program Files\WinGet\Packages"
+    )) {
+        if (Test-Path $pkgRoot) {
+            $match = Get-ChildItem -Path $pkgRoot -Filter "$CommandName.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($match) { return $match.FullName }
         }
     }
     return $null
@@ -65,16 +80,22 @@ Write-Host "=== AI Risk Assessment - Server & Local LLM Setup ===" -ForegroundCo
 # 1. Ensure uv is installed
 $uvCandidates = @(
     (Join-Path $env:USERPROFILE ".local\bin\uv.exe"),
-    (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\uv.exe")
+    (Join-Path $env:USERPROFILE ".cargo\bin\uv.exe"),
+    (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\uv.exe"),
+    "C:\Program Files\WinGet\Links\uv.exe"
 )
 $uvExe = Find-Executable "uv" $uvCandidates
 if (-not $uvExe) {
     Write-Host "[1/6] Installing uv Python manager..." -ForegroundColor Yellow
-    if (Get-Command winget -ErrorAction SilentlyContinue) {
-        winget install --id astral-sh.uv -e --accept-package-agreements --accept-source-agreements | Out-Null
-    } else {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
         irm https://astral.sh/uv/install.ps1 | iex
+    } catch {
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget install --id astral-sh.uv -e --accept-package-agreements --accept-source-agreements
+        }
     }
+    Refresh-SessionPath
     $uvExe = Find-Executable "uv" $uvCandidates
     if (-not $uvExe) {
         throw "Could not find uv after installation. Open a new PowerShell window and re-run install-server.ps1."
@@ -92,6 +113,7 @@ if (-not $ollamaExe) {
     Write-Host "[2/6] Installing Ollama..." -ForegroundColor Yellow
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         winget install --id Ollama.Ollama -e --accept-package-agreements --accept-source-agreements
+        Refresh-SessionPath
         $ollamaExe = Find-Executable "ollama" $ollamaCandidates
     }
     if (-not $ollamaExe) {
