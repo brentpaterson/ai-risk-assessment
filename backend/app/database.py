@@ -26,8 +26,10 @@ CREATE TABLE IF NOT EXISTS sync_batches (
     sent_at TEXT NOT NULL,
     received_at TEXT NOT NULL,
     entry_count INTEGER NOT NULL,
+    decrypted_entries INTEGER NOT NULL DEFAULT 0,
     turns_created INTEGER NOT NULL DEFAULT 0,
-    turns_updated INTEGER NOT NULL DEFAULT 0
+    turns_updated INTEGER NOT NULL DEFAULT 0,
+    ingest_duration_ms REAL
 );
 
 CREATE TABLE IF NOT EXISTS chat_turns (
@@ -54,6 +56,11 @@ CREATE TABLE IF NOT EXISTS chat_turns (
     risk_reasoning TEXT,
     analysis_model TEXT,
     analysis_error TEXT,
+    analysis_duration_ms REAL,
+    prompt_tokens INTEGER,
+    eval_tokens INTEGER,
+    tokens_per_sec REAL,
+    input_chars INTEGER,
     analyzed_at TEXT
 );
 
@@ -104,6 +111,17 @@ def init_db(db_path: Optional[Path] = None) -> None:
         conn.executescript(SCHEMA_SQL)
 
         # Auto-migrate existing databases seamlessly
+        batch_cols = [
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(sync_batches)").fetchall()
+        ]
+        if "decrypted_entries" not in batch_cols:
+            conn.execute(
+                "ALTER TABLE sync_batches ADD COLUMN decrypted_entries INTEGER NOT NULL DEFAULT 0"
+            )
+        if "ingest_duration_ms" not in batch_cols:
+            conn.execute("ALTER TABLE sync_batches ADD COLUMN ingest_duration_ms REAL")
+
         turn_cols = [
             row["name"]
             for row in conn.execute("PRAGMA table_info(chat_turns)").fetchall()
@@ -114,6 +132,16 @@ def init_db(db_path: Optional[Path] = None) -> None:
             conn.execute("ALTER TABLE chat_turns ADD COLUMN analysis_model TEXT")
         if "analysis_error" not in turn_cols:
             conn.execute("ALTER TABLE chat_turns ADD COLUMN analysis_error TEXT")
+        if "analysis_duration_ms" not in turn_cols:
+            conn.execute("ALTER TABLE chat_turns ADD COLUMN analysis_duration_ms REAL")
+        if "prompt_tokens" not in turn_cols:
+            conn.execute("ALTER TABLE chat_turns ADD COLUMN prompt_tokens INTEGER")
+        if "eval_tokens" not in turn_cols:
+            conn.execute("ALTER TABLE chat_turns ADD COLUMN eval_tokens INTEGER")
+        if "tokens_per_sec" not in turn_cols:
+            conn.execute("ALTER TABLE chat_turns ADD COLUMN tokens_per_sec REAL")
+        if "input_chars" not in turn_cols:
+            conn.execute("ALTER TABLE chat_turns ADD COLUMN input_chars INTEGER")
 
         file_cols = [
             row["name"]
@@ -204,6 +232,11 @@ def row_to_turn_dict(row: sqlite3.Row) -> dict:
         "riskReasoning": row["risk_reasoning"],
         "analysisModel": analysis_model,
         "analysisError": analysis_error,
+        "analysisDurationMs": row["analysis_duration_ms"] if "analysis_duration_ms" in row_keys else None,
+        "promptTokens": row["prompt_tokens"] if "prompt_tokens" in row_keys else None,
+        "evalTokens": row["eval_tokens"] if "eval_tokens" in row_keys else None,
+        "tokensPerSec": row["tokens_per_sec"] if "tokens_per_sec" in row_keys else None,
+        "inputChars": row["input_chars"] if "input_chars" in row_keys else None,
         "analyzedAt": row["analyzed_at"],
     }
 
@@ -247,6 +280,7 @@ def _attach_files_to_turns(
 
 
 def row_to_batch_dict(row: sqlite3.Row) -> dict:
+    row_keys = set(row.keys())
     return {
         "id": row["id"],
         "hostname": row["hostname"],
@@ -255,8 +289,10 @@ def row_to_batch_dict(row: sqlite3.Row) -> dict:
         "sentAt": row["sent_at"],
         "receivedAt": row["received_at"],
         "entryCount": row["entry_count"],
+        "decryptedEntries": int(row["decrypted_entries"] or 0) if "decrypted_entries" in row_keys else 0,
         "turnsCreated": row["turns_created"],
         "turnsUpdated": row["turns_updated"],
+        "ingestDurationMs": row["ingest_duration_ms"] if "ingest_duration_ms" in row_keys else None,
     }
 
 
@@ -440,6 +476,11 @@ def save_turn_analysis(
     category_scores: dict,
     risk_reasoning: str,
     analysis_model: str,
+    analysis_duration_ms: Optional[float] = None,
+    prompt_tokens: Optional[int] = None,
+    eval_tokens: Optional[int] = None,
+    tokens_per_sec: Optional[float] = None,
+    input_chars: Optional[int] = None,
     db_path: Optional[Path] = None,
 ) -> None:
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -455,6 +496,11 @@ def save_turn_analysis(
                 risk_reasoning = ?,
                 analysis_model = ?,
                 analysis_error = NULL,
+                analysis_duration_ms = ?,
+                prompt_tokens = ?,
+                eval_tokens = ?,
+                tokens_per_sec = ?,
+                input_chars = ?,
                 analyzed_at = ?,
                 updated_at = ?
             WHERE id = ?
@@ -466,6 +512,11 @@ def save_turn_analysis(
                 json.dumps(category_scores),
                 risk_reasoning,
                 analysis_model,
+                round(float(analysis_duration_ms), 1) if analysis_duration_ms is not None else None,
+                int(prompt_tokens) if prompt_tokens is not None else None,
+                int(eval_tokens) if eval_tokens is not None else None,
+                round(float(tokens_per_sec), 2) if tokens_per_sec is not None else None,
+                int(input_chars) if input_chars is not None else None,
                 now_iso,
                 now_iso,
                 turn_id,
@@ -735,7 +786,13 @@ def get_stats(
                 COUNT(DISTINCT LOWER(username)) AS unique_users,
                 COUNT(DISTINCT LOWER(hostname)) AS unique_machines,
                 AVG(CASE WHEN analysis_status = 'completed' AND risk_score IS NOT NULL THEN risk_score END) AS avg_risk_score,
-                MAX(CASE WHEN analysis_status = 'completed' AND risk_score IS NOT NULL THEN risk_score END) AS max_risk_score
+                MAX(CASE WHEN analysis_status = 'completed' AND risk_score IS NOT NULL THEN risk_score END) AS max_risk_score,
+                AVG(CASE WHEN analysis_status = 'completed' AND analysis_duration_ms IS NOT NULL THEN analysis_duration_ms END) AS avg_analysis_ms,
+                MIN(CASE WHEN analysis_status = 'completed' AND analysis_duration_ms IS NOT NULL THEN analysis_duration_ms END) AS min_analysis_ms,
+                MAX(CASE WHEN analysis_status = 'completed' AND analysis_duration_ms IS NOT NULL THEN analysis_duration_ms END) AS max_analysis_ms,
+                AVG(CASE WHEN analysis_status = 'completed' AND prompt_tokens IS NOT NULL THEN prompt_tokens END) AS avg_prompt_tokens,
+                AVG(CASE WHEN analysis_status = 'completed' AND eval_tokens IS NOT NULL THEN eval_tokens END) AS avg_eval_tokens,
+                AVG(CASE WHEN analysis_status = 'completed' AND tokens_per_sec IS NOT NULL THEN tokens_per_sec END) AS avg_tokens_per_sec
             FROM chat_turns
             {where_sql}
             """,
@@ -744,7 +801,10 @@ def get_stats(
 
         batch_meta = conn.execute(
             f"""
-            SELECT COUNT(*) AS total_batches, MAX(received_at) AS last_sync_at
+            SELECT
+                COUNT(*) AS total_batches,
+                MAX(received_at) AS last_sync_at,
+                AVG(ingest_duration_ms) AS avg_ingest_ms
             FROM sync_batches
             {where_sql}
             """,
@@ -787,6 +847,16 @@ def get_stats(
 
         platform_rows = conn.execute(
             f"SELECT platform, COUNT(*) AS cnt FROM chat_turns {where_sql} GROUP BY platform",
+            params,
+        ).fetchall()
+
+        source_rows = conn.execute(
+            f"""
+            SELECT COALESCE(prompt_source, response_source, 'unknown') AS src, COUNT(*) AS cnt
+            FROM chat_turns
+            {where_sql}
+            GROUP BY src
+            """,
             params,
         ).fetchall()
 
@@ -855,4 +925,95 @@ def get_stats(
         "byRiskLevel": {r["lvl"]: int(r["cnt"]) for r in risk_rows},
         "byCategory": category_agg,
         "byPlatform": {r["platform"]: int(r["cnt"]) for r in platform_rows},
+        "performance": {
+            "avgAnalysisMs": round(float(totals["avg_analysis_ms"]), 1) if totals["avg_analysis_ms"] is not None else None,
+            "minAnalysisMs": round(float(totals["min_analysis_ms"]), 1) if totals["min_analysis_ms"] is not None else None,
+            "maxAnalysisMs": round(float(totals["max_analysis_ms"]), 1) if totals["max_analysis_ms"] is not None else None,
+            "avgPromptTokens": round(float(totals["avg_prompt_tokens"]), 1) if totals["avg_prompt_tokens"] is not None else None,
+            "avgEvalTokens": round(float(totals["avg_eval_tokens"]), 1) if totals["avg_eval_tokens"] is not None else None,
+            "avgTokensPerSec": round(float(totals["avg_tokens_per_sec"]), 2) if totals["avg_tokens_per_sec"] is not None else None,
+            "avgIngestMs": round(float(batch_meta["avg_ingest_ms"]), 1) if batch_meta["avg_ingest_ms"] is not None else None,
+            "captureSources": {r["src"]: int(r["cnt"]) for r in source_rows},
+        },
     }
+
+
+def export_metrics_rows(db_path: Optional[Path] = None) -> list[dict]:
+    """Returns flat per-turn analytics rows suitable for CSV export and capstone charts."""
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                ct.id AS turn_id,
+                ct.batch_id,
+                ct.username,
+                ct.hostname,
+                ct.platform,
+                ct.model,
+                ct.prompt_source,
+                ct.response_source,
+                LENGTH(COALESCE(ct.prompt_text, '')) AS prompt_chars,
+                LENGTH(COALESCE(ct.response_text, '')) AS response_chars,
+                ct.analysis_status,
+                ct.analysis_model,
+                ct.risk_score,
+                ct.risk_level,
+                ct.category_scores,
+                ct.input_chars,
+                ct.prompt_tokens,
+                ct.eval_tokens,
+                ct.tokens_per_sec,
+                ct.analysis_duration_ms,
+                ct.prompt_timestamp,
+                ct.analyzed_at,
+                sb.ingest_duration_ms AS batch_ingest_ms,
+                COUNT(tf.id) AS file_count,
+                SUM(CASE WHEN tf.direction = 'prompt' THEN 1 ELSE 0 END) AS prompt_files,
+                SUM(CASE WHEN tf.direction = 'response' THEN 1 ELSE 0 END) AS response_files
+            FROM chat_turns ct
+            LEFT JOIN sync_batches sb ON sb.id = ct.batch_id
+            LEFT JOIN turn_files tf ON tf.turn_id = ct.id
+            GROUP BY ct.id
+            ORDER BY ct.id ASC
+            """
+        ).fetchall()
+
+    out: list[dict] = []
+    for r in rows:
+        cats = _parse_category_scores(r["category_scores"])
+        dur_ms = r["analysis_duration_ms"]
+        out.append(
+            {
+                "turn_id": r["turn_id"],
+                "batch_id": r["batch_id"],
+                "username": r["username"],
+                "hostname": r["hostname"],
+                "platform": r["platform"],
+                "model": r["model"],
+                "prompt_source": r["prompt_source"] or "",
+                "response_source": r["response_source"] or "",
+                "prompt_chars": int(r["prompt_chars"] or 0),
+                "response_chars": int(r["response_chars"] or 0),
+                "file_count": int(r["file_count"] or 0),
+                "prompt_files": int(r["prompt_files"] or 0),
+                "response_files": int(r["response_files"] or 0),
+                "analysis_status": r["analysis_status"],
+                "analysis_model": r["analysis_model"] or "",
+                "risk_score": r["risk_score"] if r["risk_score"] is not None else "",
+                "risk_level": r["risk_level"] or "",
+                "secrets_score": cats.get("secrets_and_credentials", {}).get("score", ""),
+                "pii_score": cats.get("pii_and_compliance", {}).get("score", ""),
+                "ip_score": cats.get("intellectual_property", {}).get("score", ""),
+                "permission_score": cats.get("permission_scope", {}).get("score", ""),
+                "input_chars": r["input_chars"] if r["input_chars"] is not None else "",
+                "prompt_tokens": r["prompt_tokens"] if r["prompt_tokens"] is not None else "",
+                "eval_tokens": r["eval_tokens"] if r["eval_tokens"] is not None else "",
+                "tokens_per_sec": r["tokens_per_sec"] if r["tokens_per_sec"] is not None else "",
+                "analysis_duration_ms": dur_ms if dur_ms is not None else "",
+                "analysis_duration_sec": round(float(dur_ms) / 1000.0, 3) if dur_ms is not None else "",
+                "batch_ingest_ms": r["batch_ingest_ms"] if r["batch_ingest_ms"] is not None else "",
+                "prompt_timestamp": r["prompt_timestamp"] or "",
+                "analyzed_at": r["analyzed_at"] or "",
+            }
+        )
+    return out

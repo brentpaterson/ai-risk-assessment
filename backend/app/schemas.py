@@ -63,6 +63,7 @@ class BatchUploadOut(BaseModel):
     filesSaved: int = 0
     promptFilesSaved: int = 0
     responseFilesSaved: int = 0
+    ingestDurationMs: Optional[float] = None
 
 
 class PublicKeyOut(BaseModel):
@@ -116,6 +117,11 @@ class ChatTurnOut(BaseModel):
     riskReasoning: Optional[str] = None
     analysisModel: Optional[str] = None
     analysisError: Optional[str] = None
+    analysisDurationMs: Optional[float] = None
+    promptTokens: Optional[int] = None
+    evalTokens: Optional[int] = None
+    tokensPerSec: Optional[float] = None
+    inputChars: Optional[int] = None
     analyzedAt: Optional[str] = None
 
 
@@ -134,8 +140,10 @@ class SyncBatchOut(BaseModel):
     sentAt: str
     receivedAt: str
     entryCount: int
+    decryptedEntries: int = 0
     turnsCreated: int
     turnsUpdated: int
+    ingestDurationMs: Optional[float] = None
 
 
 class LlmStatusOut(BaseModel):

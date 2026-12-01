@@ -60,7 +60,7 @@ function Get-PrimaryLanIp {
     return "localhost"
 }
 
-Write-Host "=== AI Risk Assessment — Server & Local LLM Setup ===" -ForegroundColor Cyan
+Write-Host "=== AI Risk Assessment - Server & Local LLM Setup ===" -ForegroundColor Cyan
 
 # 1. Ensure uv is installed
 $uvCandidates = @(

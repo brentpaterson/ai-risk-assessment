@@ -5,6 +5,7 @@ import logging
 import queue
 import re
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -238,7 +239,9 @@ def call_ollama_risk_model(
     timeout = timeout_seconds if timeout_seconds is not None else OLLAMA_TIMEOUT_SECONDS
 
     system_prompt = load_skill_prompt(skill_path)
+    t_start = time.perf_counter()
     user_message = build_turn_user_message(turn)
+    input_chars = len(user_message)
 
     request_body = {
         "model": chosen_model,
@@ -270,7 +273,13 @@ def call_ollama_risk_model(
             f"Ollama returned HTTP {exc.response.status_code} for model '{chosen_model}': {detail}"
         ) from exc
 
+    elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
+
     content = ""
+    prompt_tokens: Optional[int] = None
+    eval_tokens: Optional[int] = None
+    tokens_per_sec: Optional[float] = None
+
     if isinstance(data, dict):
         message_obj = data.get("message")
         if isinstance(message_obj, dict):
@@ -278,11 +287,30 @@ def call_ollama_risk_model(
         elif "response" in data:
             content = str(data.get("response") or "")
 
+        if isinstance(data.get("prompt_eval_count"), int):
+            prompt_tokens = int(data["prompt_eval_count"])
+        if isinstance(data.get("eval_count"), int):
+            eval_tokens = int(data["eval_count"])
+
+        eval_ns = data.get("eval_duration")
+        if eval_tokens is not None and isinstance(eval_ns, (int, float)) and eval_ns > 0:
+            tokens_per_sec = round(eval_tokens / (float(eval_ns) / 1e9), 2)
+        elif eval_tokens is not None and elapsed_ms > 0:
+            tokens_per_sec = round(eval_tokens / (elapsed_ms / 1000.0), 2)
+
     if not content.strip():
         raise ValueError("Ollama returned an empty message body")
 
     parsed = _extract_json_object(content)
-    return normalize_analysis_result(parsed)
+    normalized = normalize_analysis_result(parsed)
+    normalized["telemetry"] = {
+        "analysisDurationMs": elapsed_ms,
+        "promptTokens": prompt_tokens,
+        "evalTokens": eval_tokens,
+        "tokensPerSec": tokens_per_sec,
+        "inputChars": input_chars,
+    }
+    return normalized
 
 
 def analyze_turn_now(
@@ -306,6 +334,7 @@ def analyze_turn_now(
             model_name=chosen_model,
             skill_path=skill_path,
         )
+        telemetry = normalized.get("telemetry") or {}
         save_turn_analysis(
             turn_id,
             risk_score=normalized["overallScore"],
@@ -314,6 +343,11 @@ def analyze_turn_now(
             category_scores=normalized["categoryScores"],
             risk_reasoning=normalized["summaryReasoning"],
             analysis_model=chosen_model,
+            analysis_duration_ms=telemetry.get("analysisDurationMs"),
+            prompt_tokens=telemetry.get("promptTokens"),
+            eval_tokens=telemetry.get("evalTokens"),
+            tokens_per_sec=telemetry.get("tokensPerSec"),
+            input_chars=telemetry.get("inputChars"),
             db_path=db_path,
         )
     except Exception as exc:

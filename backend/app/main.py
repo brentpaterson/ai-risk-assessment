@@ -1,6 +1,8 @@
 """FastAPI application entry point for the AI Risk Assessment backend & dashboard."""
 
 import base64
+import csv
+import io
 import re
 from contextlib import asynccontextmanager
 from typing import Optional
@@ -20,6 +22,7 @@ from .client_packager import (
 from .config import BACKEND_ROOT, HOST, PORT
 from .crypto import ensure_keypair, get_public_key_bundle
 from .database import (
+    export_metrics_rows,
     get_pending_turn_ids,
     get_stats,
     get_turn_by_id,
@@ -257,6 +260,53 @@ def get_summary_stats(
     hostname: Optional[str] = Query(default=None),
 ) -> dict:
     return get_stats(username=username, hostname=hostname)
+
+
+@app.get("/api/metrics/export.csv")
+def export_metrics_csv() -> Response:
+    rows = export_metrics_rows()
+    fieldnames = [
+        "turn_id",
+        "batch_id",
+        "username",
+        "hostname",
+        "platform",
+        "model",
+        "prompt_source",
+        "response_source",
+        "prompt_chars",
+        "response_chars",
+        "file_count",
+        "prompt_files",
+        "response_files",
+        "analysis_status",
+        "analysis_model",
+        "risk_score",
+        "risk_level",
+        "secrets_score",
+        "pii_score",
+        "ip_score",
+        "permission_score",
+        "input_chars",
+        "prompt_tokens",
+        "eval_tokens",
+        "tokens_per_sec",
+        "analysis_duration_ms",
+        "analysis_duration_sec",
+        "batch_ingest_ms",
+        "prompt_timestamp",
+        "analyzed_at",
+    ]
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fieldnames)
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(row)
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="airisk_metrics.csv"'},
+    )
 
 
 if DASHBOARD_DIR.exists():

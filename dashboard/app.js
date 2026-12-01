@@ -591,23 +591,31 @@
   function renderBatchesTable(batches) {
     const tbody = $("batches-tbody");
     if (!Array.isArray(batches) || batches.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No 6am/6pm sync batches received yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">No 6am/6pm sync batches received yet.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = batches
       .map(
-        (b) => `
-        <tr>
-          <td class="cell-primary">#${b.id}</td>
-          <td>${escapeHtml(b.username)}${b.userDomain ? ` <span class="muted small">(${escapeHtml(b.userDomain)})</span>` : ""}</td>
-          <td>${escapeHtml(b.hostname)}</td>
-          <td>${b.entryCount}</td>
-          <td>${b.turnsCreated}</td>
-          <td>${b.turnsUpdated}</td>
-          <td>${escapeHtml(formatTimestamp(b.receivedAt))}</td>
-        </tr>
-      `
+        (b) => {
+          const encLabel = b.decryptedEntries > 0 ? ` (${b.decryptedEntries} enc)` : "";
+          const ingestLabel =
+            b.ingestDurationMs !== null && b.ingestDurationMs !== undefined
+              ? `${Number(b.ingestDurationMs).toFixed(1)} ms`
+              : "—";
+          return `
+            <tr>
+              <td class="cell-primary">#${b.id}</td>
+              <td>${escapeHtml(b.username)}${b.userDomain ? ` <span class="muted small">(${escapeHtml(b.userDomain)})</span>` : ""}</td>
+              <td>${escapeHtml(b.hostname)}</td>
+              <td>${b.entryCount}<span class="muted small">${escapeHtml(encLabel)}</span></td>
+              <td>${b.turnsCreated}</td>
+              <td>${b.turnsUpdated}</td>
+              <td>${escapeHtml(ingestLabel)}</td>
+              <td>${escapeHtml(formatTimestamp(b.receivedAt))}</td>
+            </tr>
+          `;
+        }
       )
       .join("");
   }
@@ -738,6 +746,18 @@
             })
             .join("");
 
+    const perfParts = [];
+    if (turn.analysisDurationMs !== null && turn.analysisDurationMs !== undefined) {
+      perfParts.push(`${(Number(turn.analysisDurationMs) / 1000).toFixed(2)}s`);
+    }
+    if (turn.promptTokens !== null && turn.promptTokens !== undefined) {
+      perfParts.push(`${turn.promptTokens} prompt / ${turn.evalTokens ?? 0} output tokens`);
+    }
+    if (turn.tokensPerSec !== null && turn.tokensPerSec !== undefined) {
+      perfParts.push(`${Number(turn.tokensPerSec).toFixed(1)} tok/s`);
+    }
+    const perfSuffix = perfParts.length > 0 ? ` · ${perfParts.join(" · ")}` : "";
+
     const analysisSection =
       turn.analysisStatus === "failed"
         ? `<div class="error-callout">${escapeHtml(turn.analysisError || "LLM risk evaluation failed.")}</div>`
@@ -746,7 +766,7 @@
           )}</p>
           ${
             turn.analysisModel
-              ? `<p class="muted small" style="margin: 8px 0 0;">Evaluated by <strong>${escapeHtml(turn.analysisModel)}</strong> at ${escapeHtml(formatTimestamp(turn.analyzedAt))}</p>`
+              ? `<p class="muted small" style="margin: 8px 0 0;">Evaluated by <strong>${escapeHtml(turn.analysisModel)}</strong> at ${escapeHtml(formatTimestamp(turn.analyzedAt))}${escapeHtml(perfSuffix)}</p>`
               : ""
           }`;
 

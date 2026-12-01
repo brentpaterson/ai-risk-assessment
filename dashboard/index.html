@@ -198,7 +198,12 @@
             6am / 6pm Sync Batches
           </button>
         </div>
-        <div id="turns-count-meta" class="muted small">Showing 0 turns</div>
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <div id="turns-count-meta" class="muted small">Showing 0 turns</div>
+          <a class="btn btn-secondary btn-sm" href="/api/metrics/export.csv" download="airisk_metrics.csv" title="Download per-turn risk scores, token counts, and LLM latency metrics as CSV">
+            Export Metrics CSV
+          </a>
+        </div>
       </div>
 
       <!-- Panel: Conversation Turns -->
@@ -305,13 +310,14 @@
                 <th>Machine</th>
                 <th style="width: 110px;">Entries</th>
                 <th style="width: 125px;">Turns Created</th>
-                <th style="width: 150px;">Cross-Batch Paired</th>
+                <th style="width: 140px;">Cross-Batch Paired</th>
+                <th style="width: 115px;">Ingest Time</th>
                 <th style="width: 175px;">Received At</th>
               </tr>
             </thead>
             <tbody id="batches-tbody">
               <tr>
-                <td colspan="7" class="empty-cell">Loading sync batches…</td>
+                <td colspan="8" class="empty-cell">Loading sync batches…</td>
               </tr>
             </tbody>
           </table>

@@ -68,4 +68,5 @@ Interactive API documentation is available at `http://localhost:8000/docs`.
 - `POST /api/analyze/pending` — Queues all `pending` (and optionally `failed`) turns for background scoring.
 - `GET /api/users` — Per-user risk leaderboard (peak/average risk scores, Critical/High/Medium counts, machines, top triggered categories, and file counts, sorted highest-risk first).
 - `GET /api/batches` — Lists received 6am/6pm upload batches.
-- `GET /api/stats` — Dashboard metrics (supports optional `?username=` and `?hostname=` filters for per-user drill-down).
+- `GET /api/stats` — Dashboard metrics (supports optional `?username=` and `?hostname=` filters, plus `performance` averages for LLM latency, tokens/sec, and batch ingest time).
+- `GET /api/metrics/export.csv` — Downloads per-turn risk scores, category scores, file counts, token counts, and LLM/ingest latency as `airisk_metrics.csv`.

@@ -1,6 +1,7 @@
 """Automatic prompt-response pairing, envelope decryption, and transactional batch ingestion."""
 
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Optional
@@ -122,6 +123,7 @@ def ingest_batch(
     automatically pairing each outbound prompt (and prompt files) with its corresponding
     inbound response (and generated response files), including turns across 6am/6pm boundaries.
     """
+    t_start = time.perf_counter()
     now_iso = datetime.now(timezone.utc).isoformat()
     plaintext_entries, decrypted_count = _resolve_batch_entries(
         payload.entries,
@@ -307,13 +309,17 @@ def ingest_batch(
                     turn["response_timestamp"] or now_iso,
                 )
 
+        ingest_duration_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
         conn.execute(
             """
             UPDATE sync_batches
-            SET turns_created = ?, turns_updated = ?
+            SET decrypted_entries = ?,
+                turns_created = ?,
+                turns_updated = ?,
+                ingest_duration_ms = ?
             WHERE id = ?
             """,
-            (len(new_turns), turns_updated, batch_id),
+            (decrypted_count, len(new_turns), turns_updated, ingest_duration_ms, batch_id),
         )
         conn.commit()
 
@@ -330,4 +336,5 @@ def ingest_batch(
         "filesSaved": prompt_files_saved + response_files_saved,
         "promptFilesSaved": prompt_files_saved,
         "responseFilesSaved": response_files_saved,
+        "ingestDurationMs": ingest_duration_ms,
     }
