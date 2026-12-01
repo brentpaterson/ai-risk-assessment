@@ -29,7 +29,7 @@
         </select>
 
         <div id="llm-status-pill" class="status-pill status-loading" title="Checking local Ollama status...">
-          <span class="status-dot"></span>
+          <span id="llm-status-icon" class="status-symbol" aria-hidden="true">…</span>
           <span id="llm-status-text">Checking Ollama…</span>
         </div>
 
@@ -82,11 +82,11 @@
           <svg class="gauge-svg" viewBox="0 0 240 142" role="img" aria-label="Overall Risk Score Gauge">
             <defs>
               <linearGradient id="gauge-bg-grad" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stop-color="#10b981" stop-opacity="0.22" />
-                <stop offset="30%" stop-color="#0ea5e9" stop-opacity="0.22" />
-                <stop offset="55%" stop-color="#f59e0b" stop-opacity="0.22" />
-                <stop offset="80%" stop-color="#f97316" stop-opacity="0.22" />
-                <stop offset="100%" stop-color="#ef4444" stop-opacity="0.26" />
+                <stop offset="0%" stop-color="#0072b2" stop-opacity="0.22" />
+                <stop offset="28%" stop-color="#009e73" stop-opacity="0.22" />
+                <stop offset="54%" stop-color="#c87f00" stop-opacity="0.24" />
+                <stop offset="78%" stop-color="#d55e00" stop-opacity="0.24" />
+                <stop offset="100%" stop-color="#882255" stop-opacity="0.28" />
               </linearGradient>
             </defs>
             <!-- Background track arc (radius 92, semicircle length ~289.03) -->

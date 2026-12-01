@@ -35,16 +35,36 @@
     }
   ];
 
+  // Colorblind-safe Okabe-Ito + Paul Tol palette paired with distinct shape symbols
   const LEVEL_COLORS = {
-    none: "#10b981",
-    low: "#0ea5e9",
-    medium: "#f59e0b",
-    high: "#f97316",
-    critical: "#ef4444",
+    none: "#0072b2",
+    low: "#009e73",
+    medium: "#c87f00",
+    high: "#d55e00",
+    critical: "#882255",
     unscored: "#64748b"
   };
 
+  const LEVEL_SYMBOLS = {
+    none: "✓",
+    low: "●",
+    medium: "▲",
+    high: "◆",
+    critical: "‼",
+    unscored: "—"
+  };
+
   const LEVEL_ORDER = ["critical", "high", "medium", "low", "none", "unscored"];
+
+  function levelSymbol(lvl) {
+    return LEVEL_SYMBOLS[lvl] || "—";
+  }
+
+  function formatLevelPill(lvl, scorePrefix = "") {
+    const sym = levelSymbol(lvl);
+    const label = lvl === "unscored" ? "Unscored" : lvl;
+    return scorePrefix ? `${sym} ${scorePrefix} · ${label}` : `${sym} ${label}`;
+  }
 
   const state = {
     activeTab: "turns",
@@ -131,19 +151,23 @@
   // Renderers
   function renderLlmStatus(status) {
     const pill = $("llm-status-pill");
+    const icon = $("llm-status-icon");
     const text = $("llm-status-text");
     pill.classList.remove("status-loading", "status-ok", "status-warn", "status-error");
 
     if (status.reachable && status.modelAvailable && status.skillLoaded) {
       pill.classList.add("status-ok");
+      if (icon) icon.textContent = "✓";
       text.textContent = `Ollama Ready · ${status.configuredModel}`;
       pill.title = `Connected to ${status.ollamaUrl} | Skill: ${status.skillPath}`;
     } else if (status.reachable && !status.modelAvailable) {
       pill.classList.add("status-warn");
+      if (icon) icon.textContent = "▲";
       text.textContent = `Model Missing · ${status.configuredModel}`;
       pill.title = `Ollama is running, but '${status.configuredModel}' is not pulled yet. Run: ollama pull ${status.configuredModel}`;
     } else {
       pill.classList.add("status-error");
+      if (icon) icon.textContent = "✕";
       text.textContent = "Ollama Offline";
       pill.title = status.error || `Start Ollama at ${status.ollamaUrl}`;
     }
@@ -171,7 +195,7 @@
     $("gauge-score-text").textContent = avg === null || avg === undefined ? "--" : Math.round(avg);
     const badge = $("overall-level-badge");
     badge.className = `risk-pill level-${level}`;
-    badge.textContent = level === "unscored" ? "Unscored" : level;
+    badge.textContent = formatLevelPill(level);
 
     $("peak-score-value").textContent = peak === null || peak === undefined ? "--" : `${Math.round(peak)} / 100`;
     const completed = Number(stats.byAnalysisStatus?.completed || 0);
@@ -197,7 +221,7 @@
               <h3 class="cat-title">${escapeHtml(cat.label)}</h3>
               <p class="cat-desc">${escapeHtml(cat.desc)}</p>
             </div>
-            <span class="risk-pill level-${level}">${level === "unscored" ? "Unscored" : level}</span>
+            <span class="risk-pill level-${level}">${escapeHtml(formatLevelPill(level))}</span>
           </div>
           <div>
             <div class="cat-metrics">
@@ -274,7 +298,7 @@
         const count = Number(byRisk[lvl] || 0);
         if (count <= 0) return "";
         const widthPct = (count / total) * 100;
-        return `<div class="dist-segment" data-level="${lvl}" style="width: ${widthPct}%; background: ${LEVEL_COLORS[lvl]};" title="${lvl}: ${count} turn(s)"></div>`;
+        return `<div class="dist-segment pattern-${lvl}" data-level="${lvl}" style="width: ${widthPct}%;" title="${levelSymbol(lvl)} ${lvl}: ${count} turn(s)"></div>`;
       }).join("");
     }
 
@@ -282,8 +306,8 @@
       const count = Number(byRisk[lvl] || 0);
       return `
         <button class="legend-chip" type="button" data-level="${lvl}">
-          <span class="legend-dot" style="background: ${LEVEL_COLORS[lvl]};"></span>
-          <span>${lvl.charAt(0).toUpperCase() + lvl.slice(1)}: <strong>${count}</strong></span>
+          <span class="legend-swatch pattern-${lvl}" aria-hidden="true"></span>
+          <span>${levelSymbol(lvl)} ${lvl.charAt(0).toUpperCase() + lvl.slice(1)}: <strong>${count}</strong></span>
         </button>
       `;
     }).join("");
@@ -306,15 +330,15 @@
   function renderTurnRiskCell(turn) {
     if (turn.analysisStatus === "completed" && turn.riskScore !== null && turn.riskScore !== undefined) {
       const lvl = turn.riskLevel || scoreToLevel(turn.riskScore);
-      return `<span class="risk-pill level-${lvl}">${Math.round(turn.riskScore)} · ${escapeHtml(lvl)}</span>`;
+      return `<span class="risk-pill level-${lvl}">${escapeHtml(formatLevelPill(lvl, String(Math.round(turn.riskScore))))}</span>`;
     }
     if (turn.analysisStatus === "processing") {
-      return `<span class="risk-pill level-low">Scoring…</span>`;
+      return `<span class="risk-pill level-low">● Scoring…</span>`;
     }
     if (turn.analysisStatus === "failed") {
-      return `<span class="risk-pill level-critical" title="${escapeHtml(turn.analysisError || "Analysis failed")}">Failed</span>`;
+      return `<span class="risk-pill level-critical" title="${escapeHtml(turn.analysisError || "Analysis failed")}">✕ Failed</span>`;
     }
-    return `<span class="risk-pill level-unscored">Pending</span>`;
+    return `<span class="risk-pill level-unscored">— Pending</span>`;
   }
 
   function categoryShortName(key) {
@@ -484,8 +508,8 @@
           const lvl = u.riskLevel || "unscored";
           const peakLabel =
             u.maxRiskScore !== null && u.maxRiskScore !== undefined
-              ? `Peak ${Math.round(u.maxRiskScore)} · ${lvl}`
-              : "Unscored";
+              ? formatLevelPill(lvl, `Peak ${Math.round(u.maxRiskScore)}`)
+              : formatLevelPill("unscored");
           const avgLabel =
             u.averageRiskScore !== null && u.averageRiskScore !== undefined
               ? Math.round(u.averageRiskScore)
@@ -541,8 +565,8 @@
         const lvl = u.riskLevel || "unscored";
         const peakLabel =
           u.maxRiskScore !== null && u.maxRiskScore !== undefined
-            ? `${Math.round(u.maxRiskScore)} · ${lvl}`
-            : "Unscored";
+            ? formatLevelPill(lvl, String(Math.round(u.maxRiskScore)))
+            : formatLevelPill("unscored");
         const avgLabel =
           u.averageRiskScore !== null && u.averageRiskScore !== undefined
             ? `${Math.round(u.averageRiskScore)} / 100`
@@ -672,13 +696,13 @@
     if (turn.analysisStatus === "completed" && turn.riskScore !== null && turn.riskScore !== undefined) {
       const lvl = turn.riskLevel || scoreToLevel(turn.riskScore);
       pill.className = `risk-pill level-${lvl}`;
-      pill.textContent = `${Math.round(turn.riskScore)} / 100 · ${lvl}`;
+      pill.textContent = formatLevelPill(lvl, `${Math.round(turn.riskScore)}/100`);
     } else if (turn.analysisStatus === "failed") {
       pill.className = "risk-pill level-critical";
-      pill.textContent = "Analysis Failed";
+      pill.textContent = "✕ Analysis Failed";
     } else {
       pill.className = "risk-pill level-unscored";
-      pill.textContent = turn.analysisStatus || "Pending";
+      pill.textContent = `— ${turn.analysisStatus || "Pending"}`;
     }
 
     const catScores = turn.categoryScores || {};
@@ -693,7 +717,7 @@
         <div class="drawer-cat-item">
           <div class="drawer-cat-head">
             <strong>${escapeHtml(cat.label)}</strong>
-            <span class="risk-pill level-${lvl}">${score === null ? "Unscored" : `${Math.round(score)} · ${lvl}`}</span>
+            <span class="risk-pill level-${lvl}">${escapeHtml(score === null ? formatLevelPill("unscored") : formatLevelPill(lvl, String(Math.round(score))))}</span>
           </div>
           <div class="progress-track">
             <div class="progress-fill" style="width: ${score === null ? 0 : Math.min(100, score)}%; background-color: ${color};"></div>
